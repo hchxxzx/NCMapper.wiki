@@ -1,81 +1,74 @@
----
-wiki-id: fluent/convert
-涉及诊断码: NCMAP_F17-F28
-库版本: Unreleased（随下个版本发布）
-更新时间: 2026-10-23
----
+# Fluent Convert / ConvertBack: Bidirectional Custom Conversion
 
-# Fluent Convert / ConvertBack：双向自定义转换
+> Fluent value-level transformation topic (four conversion forms — forward/reverse custom conversion + FromJson). For foundational chaining concepts, see [basics](basics.md); for engine-level semantics of conversion (conversion chains, “reverse direction does not consume” rule), see the shared semantic layer [direction-semantics](../../explanation/semantics/direction-semantics.md).
 
-> Fluent 线值级变换专题（正/反向自定义转换四形态 + FromJson）。链式基础见 [basics](basics.md)；转换的引擎级语义（转换链、反向不消费规则）见语义共享层 [direction-semantics](../../explanation/semantics/direction-semantics.md)。
+## Convert: Forward Custom Conversion
 
-## Convert：正向自定义转换
+`Convert` is a terminal segment in the Member three-part configuration syntax, providing forward custom conversion capability for Fluent pipelines. Its semantics are a **1:1 mirror** of the attribute-based channel `[Convert]` (fully aligned in capabilities). The anchor is the target field declared at the start of the `.Member` segment (on the `TTarget` side; `TProp` disappears from the signature due to anchoring). Source-side resolution order matches the attribute-based channel: **property-by-name → automatic flattening → reverse lookup via `[MapProperty]`**. Explicit source paths declared via preceding `From` segments take precedence (regardless of chain order). `Convert` and `From` (which declares expression-tree-based sources) can **coexist without conflict** at the same anchor point (method-group resolution occurs at compile time vs. expression-tree evaluation at runtime — distinct mechanisms). Transformations apply to explicitly sourced values (supporting combinations like “custom source + conversion”).
 
-`Convert` 是 Member 三段式配置段终端，为 Fluent 通道提供正向自定义转换能力，语义与特性通道 `[Convert]` **1:1 镜像**（与特性通道能力对齐）。锚点为 `.Member` 段首锚定的目标字段（TTarget 侧，TProp 随锚定从签名消失），源侧解析序与特性侧一致：**同名属性 → 自动扁平化 → `[MapProperty]` 反向查找**；同字段段先行的 `From` 显式源路径优先（链序无关）。与 `From`（表达式树来源声明）同锚点可**共存不冲突**（方法组编译期解析 vs 表达式树运行时求值，机制不同）——变换作用于显式来源取值（支持"自定义来源 + 转换"组合）。
+**The four overloads correspond directly to the four conversion forms**, matching the `[Convert]` template (where `TProp` = the type of the target field anchored by `.Member`):
 
-**四个重载即转换形态**（与 `[Convert]` 的 4 形态模板对应；`TProp` = Member 锚定的目标字段类型）：
+| Overload converter form | Conversion form | Typical scenario |
+|-------------------------|-----------------|------------------|
+| `Convert(Func<TProp>)` (`static TProp M()`) | T0 Constant | Writing a fixed value (source-side property of same name must exist, but its value is not read) |
+| `Convert<TSrcProp>(Func<TSrcProp, TProp>)` (`static TProp M(TField)`) | T1 Field value | DateTime → string formatting (most common) |
+| `Convert(Func<TSource, TProp>)` (`static TProp M(TSource)`) | T2 Full source | Multi-field composition (reads entire source object; method groups can be used directly — `TSource` is class-level fixed and inferable) |
+| `Convert<TSrcProp>(Func<TSource, TSrcProp, TProp>)` (`static TProp M(TSource, TField)`) | T3 Composition | Full source + field value as dual parameters |
 
-| 重载 converter 形态                                                 | 转换形态  | 典型场景                     |
-| ----------------------------------------------------------------- | ----- | ----------------------- |
-| `Convert(Func<TProp>)`（`static TProp M()`）                     | T0 常量 | 写入固定值（源侧同名属性须存在，值不读取）  |
-| `Convert<TSrcProp>(Func<TSrcProp, TProp>)`（`static TProp M(TField)`）      | T1 字段值 | DateTime→string 格式化（最常见） |
-| `Convert(Func<TSource, TProp>)`（`static TProp M(TSource)`）       | T2 整源 | 多字段组合（读整个源对象；方法组可直用——入参 TSource 类级固定有推断位）           |
-| `Convert<TSrcProp>(Func<TSource, TSrcProp, TProp>)`（`static TProp M(TSource, TField)`） | T3 组合 | 整源 + 字段值双入参             |
+> Single-parameter delegates are classified as T2 (full source) if the parameter type matches `TSource`; otherwise, they are classified as T1 (field value) (determined during extraction phase, consistent with Q3 priority ordering in the attribute-based channel). When the source-side property is `Nullable<T>` and the converter parameter is non-nullable, an automatic `HasValue` ternary guard is generated (`null` bypasses invocation; target retains `default`).  
 
-> 单参 == 源实体类型判 T2 整源，否则判 T1 字段值（提取期形态判定，与特性侧 Q3 优先序同构；单参同时 == 源实体与源字段类型时判整源 T2）。源侧属性 Nullable + converter 入参非空时自动生成 `HasValue` 三元守卫（null 不调用、目标保持 default）。
+Runnable example (`dotnet run --scenario 102` for live validation):
 
-可运行示例（`dotnet run --scenario 102` 实跑验证）：
+[!code-csharp[Four-form Convert chain declaration (T0/T1/T2/T3)](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Convert)]
 
-[!code-csharp[Convert 四形态链式声明（T0/T1/T2/T3）](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Convert)]
+**Method group inference guidance (important)**: C# type inference **does not infer generic type arguments from method groups for delegate input positions**. For T1 (field value) and T3 (composition) overloads, `TSrcProp` appears in the delegate’s parameter position (no inference site), so direct use of method groups requires explicit generic type arguments: `.Convert<TSrcProp>(M)`. Otherwise, the compiler emits `CS1503`. Three valid approaches:
 
-**方法组推断指引（重要）**：C# 类型推断**不从方法组推断委托输入位的泛型参数**，T1（字段值）/T3（组合）重载的 `TSrcProp` 位于委托入参位（无推断位），方法组直用须显式类型参 `.Convert<TSrcProp>(M)`，否则触发编译器 `CS1503`。三种合法写法：
+Three valid usage examples (T1 with explicit type argument shown in the Four-form Convert example; delegate conversion shown in the ConvertBack disambiguation example):
 
-三种合法写法示例（T1 显式类型参形态见 Convert 四形态示例；委托转换形态见 ConvertBack 解歧示例）：
+[!code-csharp[Method group inference: explicit type arguments and delegate conversion](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Convert)]
 
-[!code-csharp[方法组推断：显式类型参与委托转换实写](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Convert)]
+Method groups for T0 (no parameters) and T2 (full source, where `TSource` is class-level fixed) overloads can be used directly. If a method group itself has multiple overloads (e.g., both `M(string)` and `M(Foo)` exist), `CS0121` may occur; disambiguation uses the same techniques (explicit delegate conversion).
 
-T0（无参）与 T2（整源，入参 `TSource` 类级固定）重载的方法组可直用；converter 方法组自身多重载（如同时含 `M(string)` 与 `M(Foo)`）时可能触发 `CS0121`，解歧手段同上（显式委托转换）。
+**Visibility contract**: Converters must be either **statically resolvable method groups** or **capturing-free inline lambdas** (transcribed into generated code). `private`/`protected` members trigger `NCMAP_F25`; **closures** (capturing outer state), local functions, or instance-bound methods trigger `NCMAP_F26` (a residual restriction from transcription prohibition); signatures mismatching any of the four forms trigger `NCMAP_F27`; anchors that are get-only or lack a public/init setter trigger `NCMAP_F28` (Warning); when no source path is reachable on the source side (by name, flattening, or reverse lookup), `NCMAP_F24` (Error) is reported; declaring both `Ignore` and `Convert` on the same field segment triggers `NCMAP_F23` (Error). Note: `F26` is the existing diagnostic code for `Convert` (narrowed to closures only); `MapWhen` inline transcription prohibitions use `F41`/`F42` (a separate family) — do not mix them.
 
-**可见性契约**：converter 须为**可静态解析的方法组**或**无捕获的内联 lambda**（转录进生成代码）；`private`/`protected` 报 `NCMAP_F25`；**闭包**（捕获外层状态）/局部函数/实例绑定报 `NCMAP_F26`（转录禁令的残余面）；签名不匹配四形态模板报 `NCMAP_F27`；get-only/非 public setter 锚点报 `NCMAP_F28`（Warning）；源侧（同名/扁平化/反向查找）全不可达报 `NCMAP_F24`（Error）；同字段段 `Ignore` + `Convert` 矛盾报 `NCMAP_F23`（Error）。F26 是 Convert 的既有码（收窄后只管闭包类），MapWhen 内联转录禁令码是 F41/F42（另一码族），勿混用。
+## ConvertBack: Reverse Custom Conversion
 
-## ConvertBack：反向自定义转换
+`ConvertBack` is a terminal segment in the Member three-part configuration syntax, providing reverse custom conversion capability for Fluent pipelines. Its semantics are a **1:1 mirror** of the attribute-based channel `[ConvertBack]` (fully aligned in capabilities). The anchor is the target field declared at the start of the `.Member` segment (on the DTO side, oriented consistently with other terminal methods in the chain; `TProp` disappears from the signature due to anchoring, while the entity-side write-back point is resolved by name). Entity-side write-back points are resolved by **property-by-name**; this declaration is **not consumed during forward mapping** (forward mapping follows standard type-conversion paths); it pairs independently and optionally with forward conversion declarations on the same field.
 
-`ConvertBack` 是 Member 三段式配置段终端，为 Fluent 通道提供反向自定义转换能力，语义与特性通道 `[ConvertBack]` **1:1 镜像**（与特性通道能力对齐）。锚点为 `.Member` 段首锚定的目标字段（DTO 侧，与链上其他终端方法同向；TProp 随锚定从签名消失，实体侧按名解析反向写回点），实体侧按**同名属性**解析反向写回点；**正向映射不消费**本声明（正向按类型转换路径处理）；与同字段段正向转换声明配对、各自独立可选。
+**The four overloads correspond directly to the four conversion forms**, selected automatically by delegate arity, matching the `[ConvertBack]` template (where `TProp` = the type of the DTO-side field anchored by `.Member`):
 
-**四个重载即转换形态**（委托元数自动选择，与 `[ConvertBack]` 的 4 形态模板对应；`TProp` = Member 锚定的 DTO 侧字段类型）：
+| Overload converter form | Conversion form | Typical scenario |
+|-------------------------|-----------------|------------------|
+| `ConvertBack<TEntityProp>(Func<TEntityProp>)` (`static TEntityProp M()`) | T0 Constant | Writing a fixed value in reverse direction |
+| `ConvertBack<TEntityProp>(Func<TProp, TEntityProp>)` (`static TEntityProp M(TField)`) | T1 Single value | string → DateTime parsing (most common) |
+| `ConvertBack<TEntityProp>(Func<TTarget, TEntityProp>)` (`static TEntityProp M(TDto)`) | T2 Full source | Multi-field composition (reads entire DTO) |
+| `ConvertBack<TEntityProp>(Func<TTarget, TProp, TEntityProp>)` (`static TEntityProp M(TDto, TField)`) | T3 Composition | Full DTO + field value as dual parameters |
 
-| 重载 converter 形态                                                             | 转换形态  | 典型场景                    |
-| --------------------------------------------------------------------------- | ----- | ----------------------- |
-| `ConvertBack<TEntityProp>(Func<TEntityProp>)`（`static TEntityProp M()`）                                   | T0 常量 | 反向写入固定值                 |
-| `ConvertBack<TEntityProp>(Func<TProp, TEntityProp>)`（`static TEntityProp M(TField)`）                   | T1 单值 | string→DateTime 解析（最常见） |
-| `ConvertBack<TEntityProp>(Func<TTarget, TEntityProp>)`（`static TEntityProp M(TDto)`）                   | T2 整源 | 多字段组合（读整个 DTO）          |
-| `ConvertBack<TEntityProp>(Func<TTarget, TProp, TEntityProp>)`（`static TEntityProp M(TDto, TField)`） | T3 组合 | 整 DTO + 字段值双入参          |
+Runnable example (`dotnet run --scenario 102` for live validation; includes all four forms plus pairing on the same anchor within one chain):
 
-可运行示例（`dotnet run --scenario 102` 实跑验证；四形态 + 同锚点配对承载于同一条链）：
+[!code-csharp[Four-form ConvertBack and same-anchor paired chain declaration](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_ConvertBack)]
 
-[!code-csharp[ConvertBack 四形态与同锚点配对链式声明](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_ConvertBack)]
+**Visibility contract**: Converters must be either **statically resolvable method groups** or **capturing-free inline lambdas** (transcribed into generated code, sharing the transcription engine with `MapWhen` inline forms); `private`/`protected` members trigger `NCMAP_F19`; **closures** (capturing outer state), local functions, or instance-bound methods trigger `NCMAP_F20` (a residual restriction from transcription prohibition); signatures mismatching any of the four forms trigger `NCMAP_F21`; anchors that are get-only or lack a public/init setter trigger `NCMAP_F22` (Warning — the declaration will be ignored during materialization; prefer public/init setters or the entity-side `[ConvertBack]` attribute); declaring both `Ignore` and `ConvertBack` on the same field segment triggers `NCMAP_F17` (Error). Note: `F20` is the existing diagnostic code for `ConvertBack` (narrowed to closures only); `MapWhen` inline transcription prohibitions use `F41`/`F42` (a separate family) — do not mix them.
 
-**可见性契约**：converter 须为**可静态解析的方法组**或**无捕获的内联 lambda**（转录进生成代码，与 MapWhen 内联形态共享转录引擎）；`private`/`protected` 报 `NCMAP_F19`；**闭包**（捕获外层状态）/局部函数/实例绑定报 `NCMAP_F20`（转录禁令的残余面）；签名不匹配四形态模板报 `NCMAP_F21`；get-only/非 public setter 锚点报 `NCMAP_F22`（Warning，声明将被物化阶段忽略，改用 public/init setter 或特性通道实体侧 `[ConvertBack]`）；同字段段 `Ignore` + `ConvertBack` 矛盾报 `NCMAP_F17`（Error）。注意：F20 是 ConvertBack 的既有码（收窄后只管闭包类），MapWhen 内联转录禁令码是 F41/F42（另一码族），勿混用。
+**Overload disambiguation**: When `TProp == TTarget` (self-referential DTO) or the converter method group itself has multiple overloads (e.g., a utility class contains both `M(string)` and `M(OrderDto)`), the compiler may emit `CS0121`. **Explicit generic type arguments cannot resolve this ambiguity**. Disambiguation requires explicit delegate conversion on the converter argument:
 
-**重载歧义解歧**：当 `TProp == TTarget`（自引用 DTO）或 converter 方法组自身多重载（如工具类同时含 `M(string)` 与 `M(OrderDto)`）时，可能触发编译器 `CS0121`，**显式类型参数不能消解**；解歧手段是 converter 实参显式委托转换：
+Disambiguation example (explicit delegate conversion for T1/T3 input positions; runnable via `dotnet run --scenario 102`):
 
-解歧写法示例（T1/T3 形态输入位显式委托转换，`dotnet run --scenario 102` 可运行）：
+[!code-csharp[ConvertBack converter disambiguation via explicit delegate conversion](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_ConvertBack)]
 
-[!code-csharp[ConvertBack 转换器显式委托转换解歧](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_ConvertBack)]
+**Nullable semantics**: When the anchored property is `Nullable<T>`, the converter parameter should also be `Nullable<T>` to receive `null` directly (handling `null` is left to the converter). Guard variants using non-nullable `T` (e.g., `HasValue` ternary short-circuit) are structurally unreachable via method-group APIs (delegates lack value-type contravariance); Fluent pipelines recommend that converters accept `Nullable<T>` directly and handle nullability explicitly.
 
-**Nullable 语义**：锚点属性为 `Nullable<T>` 时，converter 入参同为 `Nullable<T>` 即直传（null 由转换器自行处理）；入参为非空 `T` 的守卫变体（`HasValue` 三元短路）经方法组 API 结构性不可达（委托无值类型逆变），Fluent 通道建议转换器直接接收 `Nullable<T>` 自行判空。
+**ReverseOnly scenario guidance**: For T1/T3 forms where no source entry exists (e.g., top-level `NoAutoMatch` allowlist or auto-matching failure), the field argument is passed as the `default` literal (matching the attribute-based channel’s no-source-entry behavior). When field-value arguments are required, prefer T0/T2 forms, or pair the anchored field with a forward declaration (`From` / name-matched auto-match).
 
-**ReverseOnly 场景形态建议**：反向无源条目（对级 `NoAutoMatch` 白名单，或自动匹配未命中）的 T1/T3 形态字段实参为 `default` 字面量（与特性侧无源条目同构），需要字段值实参的场景请优先使用 T0/T2 形态，或为锚点字段配正向声明（`From` / 同名可自动匹配）。
+## FromJson: JSON String Expansion
 
-## FromJson：JSON 字符串展开
+The configuration-terminal `FromJson()` (attached to a Member field segment) is semantically equivalent to `[MapProperty(IsFromJson = true)]`: a source-side **string** property is deserialized via `JsonConverter` into a target **complex-type** property (forward: string → object; reverse: serialization back to string). Both source and target must be `string` or reference types (value types cause the declaration to be silently discarded, consistent with the attribute-based channel). When `From` is omitted, the source property is automatically matched by name to the target field.
 
-配置段终端 `FromJson()`（挂在 Member 字段段上）语义等同 `[MapProperty(IsFromJson = true)]`：源侧 **string** 属性经 `JsonConverter` 反序列化为目标**复杂类型**属性（正向 string→对象；反向序列化写回）。源/目标均须为 string 或引用类型（值类型参与时声明被静默丢弃，与特性侧同口径）；省略 `From` 时按目标字段名自动匹配同名源属性。
+Runnable example (`dotnet run --scenario 102` for live validation):
 
-可运行示例（`dotnet run --scenario 102` 实跑验证）：
+[!code-csharp[FromJson: JSON string expansion declaration](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_FromJson)]
 
-[!code-csharp[FromJson：JSON 字符串展开声明](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_FromJson)]
+## Related pages
 
-## 相关页
-
-- 全族诊断索引：[basics 诊断表](basics.md)
-- 特性侧等价形态：[api-comparison](../../reference/api-comparison.md)
+- Full diagnostic index: [basics diagnostics table](basics.md)  
+- Equivalent attribute-based forms: [api-comparison](../../reference/api-comparison.md)

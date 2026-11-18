@@ -1,113 +1,106 @@
----
-wiki-id: declarative/map-format
-涉及诊断码: NCMAP019, NCMAP021, NCMAP022, NCMAP043, NCMAP044, NCMAP045, NCMAP046
-库版本: v1.1.0+
-更新时间: 2026-09-30
----
+# Property-Level Formatting (MapFormat Channel)
 
-# 属性级格式化（MapFormat 通道）
+## Overview
 
-## 概述
+`[MapFormat("format string")]` enables direct field mapping that converts the source value into a formatted string using the specified format string—eliminating the need to write `[Convert]`-based static converters (static class + static method) for common display scenarios such as dates, numbers, and enumerations.
 
-`[MapFormat("格式串")]` 让字段映射直接把源值按格式串输出为文本——日期、数字、枚举等常见展示场景不必再写 `[Convert]` 静态转换器（静态类 + 静态方法）。
+**Applicable to**: Single-field → string formatting (e.g., `"yyyy-MM-dd"`, `"N2"`, `"D"`).  
+**Not applicable to**: Multi-field composition, business logic computation, or scenarios requiring culture-invariant output—continue using `[Convert]`.
 
-**适用**：单字段 → 文本的格式转换（`yyyy-MM-dd`、`N2`、`D`）。
-**不适用**：多字段组合、业务规则运算、需要固定文化输出——继续用 `[Convert]`。
+**Whitelisted source types**: `DateTime`, `DateTimeOffset`, `TimeSpan`, `Guid`, all numeric types, and **enumerations**—all optionally wrapped in `Nullable<T>`. Enumerations are supported via `IFormattable`; verified on .NET 10 with examples like `"D"` → `"1"`, `"G"` → `"Monday"`, `"X"` → `"00000001"`.
 
-**源类型白名单**：`DateTime`、`DateTimeOffset`、`TimeSpan`、`Guid`、全部数值类型、**枚举**——均可带 `Nullable<T>` 包装（枚举经 `IFormattable` 支持，net10 实测 `"D"`→`1`、`"G"`→`Monday`、`"X"`→`00000001`）。
+> This page documents the attribute-based syntax. The equivalent Fluent API endpoint `.Format(...)` is covered in [Fluent Formatting](../fluent/format.md). Both channels share the same snapshot model and validation rules; their equivalence is guaranteed by comprehensive test coverage. A runnable demo is available in sample scenario `202`.
 
-> 本页是特性通道写法；Fluent 通道对等终端 `.Format(...)` 见 [Fluent 格式化](../fluent/format.md)。两通道同一快照承载、同一套守门，产物由等价测试锁定。可运行演示见 samples 场景 `202`。
-
-## 基础用法
+## Basic Usage
 
 ```csharp
-[MapFrom(typeof(Order))]                      // ← 映射锚：无锚时属性级标注不消费（编译期报 NCMAP019）
+[MapFrom(typeof(Order))]                      // ← Mapping anchor: without an anchor, property-level attributes are ignored (compile-time error NCMAP019)
 public class OrderDto
 {
-    [MapFormat("yyyy-MM-dd")]                 // 日期 → 文本
+    [MapFormat("yyyy-MM-dd")]                 // DateTime → string
     public string CreatedAtText { get; set; }
 
-    [MapFormat("N2")]                         // 数值 → 千分位 + 两位小数
+    [MapFormat("N2")]                         // Numeric → thousands separator + two decimal places
     public string AmountText { get; set; }
 
-    [MapFormat("D")]                          // 枚举 → 整数形式（G=名称 / X=十六进制 / F=组合标志）
+    [MapFormat("D")]                          // Enumeration → integer representation (G=name / X=hex / F=flag combination)
     public string StatusCode { get; set; }
 
-    [MapFormat("hh\\:mm")]                    // TimeSpan（自定义格式串中冒号与句点须转义）
+    [MapFormat("hh\\:mm")]                    // TimeSpan (colons and periods in custom format strings must be escaped)
     public string DurationText { get; set; }
 
-    [MapFormat("D")]                          // Guid（格式串仅认 N/D/B/P/X 五种）
+    [MapFormat("D")]                          // Guid (only five standard format specifiers supported: N/D/B/P/X)
     public string OrderIdText { get; set; }
 
     [MapFormat("yyyy-MM-dd")]
-    public string? ShippedDate { get; set; }  // 源为 DateTime?；null 时目标为 null（不抛异常）
+    public string? ShippedDate { get; set; }  // Source is DateTime?; null maps to null (no exception thrown)
 }
 ```
 
-## 组合形态
+## Composite Patterns
 
-### 跨字段绑定（与 [MapProperty] 组合）
+### Cross-Field Binding (combined with `[MapProperty]`)
 
 ```csharp
-[MapProperty(typeof(Order), nameof(Order.CreatedAt))]   // 源字段与目标属性不同名时用 MapProperty 绑定
+[MapProperty(typeof(Order), nameof(Order.CreatedAt))]   // Use MapProperty when source and target names differ
 [MapFormat("yyyy-MM-dd")]
 public string CreatedDate { get; set; }
 ```
 
-### 先格式化再脱敏（与 [Mask] 组合）
+### Format-Then-Mask (combined with `[Mask]`)
 
 ```csharp
-[MapFormat("N2")]                              // 执行顺序固定：先 ToString("N2")，再 Mask(...)
+[MapFormat("N2")]                              // Execution order is fixed: first ToString("N2"), then Mask(...)
 [Mask(typeof(MaskBankCard))]
 public string CardNoMasked { get; set; }
 ```
 
-### 正向格式化 + 反向反解析（与 [ConvertBack] 组合）
+### Forward Formatting + Reverse Parsing (combined with `[ConvertBack]`)
 
 ```csharp
-[MapFormat("yyyy-MM-dd")]                      // 正向（Entity→DTO）：格式化输出
-[ConvertBack(typeof(DateParser), nameof(DateParser.Parse))]   // 反向（DTO→Entity）：走 ConvertBack 反解析
+[MapFormat("yyyy-MM-dd")]                      // Forward (Entity→DTO): formatted output
+[ConvertBack(typeof(DateParser), nameof(DateParser.Parse))]   // Reverse (DTO→Entity): uses ConvertBack for parsing
 public string BirthDate { get; set; }
 ```
 
-> 两个特性方向正交、互不干扰。**只标 `[MapFormat]` 的属性反向映射时不赋值**（该字段保持实体侧原值，其余字段照常回写）——格式化输出有损且随文化，库不猜测反解析，仅给 NCMAP046 警告提示；该属性需要往返时再自行补 `[ConvertBack]`。
+> The two attributes operate orthogonally and do not interfere. **A property marked only with `[MapFormat]` is skipped during reverse mapping** (its value remains unchanged on the entity side; other properties are written normally)—since formatting is lossy and culture-sensitive, the library does not attempt to infer reverse parsing logic and instead emits warning **NCMAP046**. Add `[ConvertBack]` manually if round-trip support is required.
 
-### 全局忽略豁免门
+### Global Ignore Override Gate
 
 ```csharp
-[MapFormat("N2", OverrideIgnore = true)]       // 命中全局忽略清单时仍生效（唯一豁免门）
+[MapFormat("N2", OverrideIgnore = true)]       // Remains active even when matched by global ignore rules (the sole override mechanism)
 public string TotalText { get; set; }
 ```
 
-## 守门与诊断码速查
+## Validation Rules & Diagnostic Code Quick Reference
 
-| 写法 | 结果 |
+| Usage | Result |
 |---|---|
-| 目标属性非 `string` | **NCMAP043**（Error） |
-| 源属性非 `IFormattable`（如 `string` 源、自定义 struct） | **NCMAP044**（Error） |
-| 与 `[Convert]` 同标 | **NCMAP045**（Error，二选一） |
-| 反向命中且未标 `[ConvertBack]` | **NCMAP046**（Warn——反向跳过该属性，不赋值） |
-| 无锚类型上标注 | **NCMAP019**（既有码，家族口径） |
-| 带 `OverrideIgnore=true` 且同标 `[MapIgnore]` | **NCMAP022**（既有码，矛盾诊断；忽略生效） |
-| 裸 `[MapFormat]` + `[MapIgnore]` | 静默按忽略处理（Ignore 判定前置，家族口径） |
-| 命中全局忽略清单且无豁免 | 按忽略跳过 + **NCMAP021** 指引（既有码） |
-| 格式串为空/空白 | 特性构造器即抛 `ArgumentException` |
+| Target property type is not `string` | **NCMAP043** (Error) |
+| Source property type does not implement `IFormattable` (e.g., `string` source, custom struct) | **NCMAP044** (Error) |
+| `[MapFormat]` and `[Convert]` applied together | **NCMAP045** (Error — mutually exclusive) |
+| Reverse mapping hits this property but `[ConvertBack]` is absent | **NCMAP046** (Warn — property is skipped during reverse mapping, no assignment occurs) |
+| `[MapFormat]` applied on a type lacking a mapping anchor | **NCMAP019** (existing diagnostic code, family-wide convention) |
+| `[MapFormat(OverrideIgnore = true)]` and `[MapIgnore]` applied together | **NCMAP022** (existing diagnostic code, contradictory configuration; ignore takes precedence) |
+| Bare `[MapFormat]` + `[MapIgnore]` | Silently treated as ignored (ignore check runs first, family-wide convention) |
+| Matches global ignore list and no `OverrideIgnore` is set | Skipped + **NCMAP021** guidance (existing diagnostic code) |
+| Format string is empty or whitespace | `ArgumentException` thrown at attribute construction time |
 
-## 行为要点（上生产前需知）
+## Key Behavioral Notes (Must-Know Before Production)
 
-| 要点 | 说明 |
+| Note | Description |
 |---|---|
-| **文化** | 默认**当前文化**（`IFormattable.ToString(格式串, null)` 语义）。与现状"未标注属性恒 Invariant 输出"是**有意分叉**——同一字段加标注后输出会随机器文化变化（如 `1234,56`）；需要跨机器恒定的输出请用 `[Convert]` 自控文化 |
-| **双引擎** | 源生成路径：格式串作为编译期常量内嵌（零反射、AOT 友好）；运行时回退路径：表达式树同语义。两路径产物一致 |
-| **投影（EFCore/FreeSql AsDto）** | 自动降级为二步映射（先 SQL 查实体、再内存格式化）——与用 `[Convert]` 格式化同型；**降级按映射对整体生效**（DTO 上任一属性带标，整个 DTO 对的 AsDto 走二步） |
-| **Dapper** | 零影响（Dapper 通道本就先查实体再内存映射） |
-| **格式串拼错** | 编译期不校验（.NET 格式串语义是运行时的），运行时报 `FormatException`；`Guid`/`TimeSpan`/枚举的格式串域较窄，见上文注释 |
-| **枚举** | 拿日期格式串套枚举会在运行时抛 `FormatException`——枚举格式串为 G/D/X/F 等枚举专用形式 |
+| **Culture** | Defaults to the **current culture** (`IFormattable.ToString(formatString, null)` semantics). This intentionally diverges from the existing behavior where unannotated properties always use invariant culture output—adding `[MapFormat]` makes output culture-dependent (e.g., `"1234,56"`). For machine-invariant output, use `[Convert]` and control culture explicitly. |
+| **Dual Engines** | Source generation path: format string is embedded as a compile-time constant (zero reflection, AOT-friendly); fallback runtime path: expression trees replicate identical semantics. Output is consistent across both paths. |
+| **Projection (EF Core / FreeSql AsDto)** | Automatically downgrades to two-step mapping (first fetch entity via SQL, then format in-memory)—same behavior as `[Convert]`-based formatting; **downgrade applies per-mapping-pair** (if any property in the DTO carries `[MapFormat]`, the entire DTO’s `AsDto` operation uses two-step mapping). |
+| **Dapper** | Zero impact (Dapper channel already performs entity retrieval followed by in-memory mapping). |
+| **Invalid format string** | Not validated at compile time (.NET format string semantics are runtime-only); throws `FormatException` at runtime. `Guid`/`TimeSpan`/enum format strings have narrow valid ranges—see notes above. |
+| **Enumerations** | Applying date-style format strings to enums throws `FormatException` at runtime—enum-specific format specifiers include `G`/`D`/`X`/`F`, etc. |
 
-## 写法对照（与 [Convert] 的选择）
+## Syntax Comparison (Choosing Between `[MapFormat]` and `[Convert]`)
 
 ```csharp
-// 旧写法：为一句格式串要建静态转换器类
+// Legacy approach: requires a dedicated static converter class for one line of formatting
 public static class DateFmt
 {
     public static string ToShort(DateTime v) => v.ToString("yyyy-MM-dd");
@@ -119,7 +112,7 @@ public class OrderDtoOld
     public string CreatedDate { get; set; }
 }
 
-// 新写法：一行格式串
+// Modern approach: single-line format string
 public class OrderDtoNew
 {
     [MapProperty(typeof(Order), nameof(Order.CreatedAt))]
@@ -128,41 +121,41 @@ public class OrderDtoNew
 }
 ```
 
-**选择口径**：单字段转文本 → `[MapFormat]`；多字段/业务规则/固定文化 → `[Convert]`。
+**Selection guideline**: Use `[MapFormat]` for single-field → string conversion; use `[Convert]` for multi-field composition, business logic, or culture-invariant output.
 
-## 可运行演示（场景 202）
+## Runnable Demo (Scenario 202)
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态）](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask)](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrder_CreatedAt](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_CreatedAt)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_CreatedAt](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_CreatedAt)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrder_Amount](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Amount)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_Amount](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Amount)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrder_Status](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Status)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_Status](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Status)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrder_Duration](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Duration)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_Duration](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Duration)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrder_ShippedDate](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_ShippedDate)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_ShippedDate](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_ShippedDate)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrder_CardNo](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_CardNo)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_CardNo](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_CardNo)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrderDto](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrderDto_CreatedAt](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_CreatedAt)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_CreatedAt](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_CreatedAt)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrderDto_Amount](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Amount)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_Amount](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Amount)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrderDto_Status](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Status)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_Status](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Status)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrderDto_Duration](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Duration)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_Duration](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Duration)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrderDto_ShippedDate](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_ShippedDate)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_ShippedDate](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_ShippedDate)]
 
-[!code-csharp[特性侧 \[MapFormat\] 标注与 \[ConvertBack\] 往返配对（日期/数值/枚举/时长/可空/FormatThenMask 全形态） · MfOrderDto_CardNo](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_CardNo)]
+[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_CardNo](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_CardNo)]
 
-## 相关页
+## Related Pages
 
-- [Fluent 格式化](../fluent/format.md) — `.Format` 终端（与特性通道等价）
-- [数据脱敏](../infrastructure/masking.md) — `[Mask]` 与 FormatThenMask 组合的脱敏侧语义
-- [诊断码索引](../../diagnostics/rules.md) — NCMAP043–046 全量条目
-- [Fluent 入口](../fluent/basics.md) — 双通道声明规则（F11 仲裁）
+- [Fluent Formatting](../fluent/format.md) — `.Format` endpoint (semantically equivalent to attribute channel)  
+- [Data Masking](../infrastructure/masking.md) — Semantic details of `[Mask]` combined with FormatThenMask  
+- [Diagnostic Code Index](../../diagnostics/rules.md) — Full entries for NCMAP043–046  
+- [Fluent Entry Points](../fluent/basics.md) — Declaration rules for dual channels (F11 arbitration)

@@ -1,208 +1,207 @@
----
-wiki-id: tutorials/deepcopy-tutorial
-涉及诊断码:
-库版本: v1.0.0+
-更新时间: 2026-08-19
----
+# Deep Copy Scenario Walkthrough
 
-# 深拷贝场景演练
+## Overview
 
-## 概述
+This tutorial addresses a classic problem in editing scenarios: before submitting a form, you must save a “pre-edit snapshot”; upon cancellation, you restore the original state. Direct assignment by reference causes unintended side effects — you need a copy that is *completely independent* from the source object. In this tutorial, you’ll implement basic deep copying, post-clone processing, strategy selection, and deep copying of collections.
 
-本教程解决编辑场景的经典问题：表单提交前要先保存一份"编辑前快照"，取消时还原。直接赋值引用会互相影响，你需要一个与源对象完全独立的副本。你会完成基础深拷贝、克隆后处理、策略选择与集合深拷贝。
-
-示例来自 `samples/NCMapper.Samples` 的 03 场景，可运行验证。深拷贝机制与策略原理见 [深拷贝](../how-to/deep-copy/deep-copy.md)，本教程侧重业务场景的决策过程。
+The examples are drawn from scenario 03 in `samples/NCMapper.Samples` and can be run for verification. For underlying mechanisms and strategy principles, see [Deep Copy](../how-to/deep-copy/deep-copy.md); this tutorial focuses on *decision-making in business contexts*.
 
 ---
 
-## 1. 场景：编辑表单的取消还原
+## 1. Scenario: Cancel-and-Restore for Edit Forms
 
-编辑页面打开时，先保存一份原始数据：
+When an edit page opens, first save a snapshot of the original data:
 
 ```csharp
-var original = Mapper.DeepCopy(entity);   // 编辑前快照
-// 用户编辑 entity ...
-// 用户点取消：
-//   entity 已被表单修改，无法还原
-//   original 是独立副本，可用于还原
+var original = Mapper.DeepCopy(entity);   // Pre-edit snapshot
+// User edits entity ...
+// User clicks Cancel:
+//   entity has been modified by the form — cannot be restored directly
+//   original is an independent copy — safe to use for restoration
 ```
 
-为什么不直接 `var original = entity`？赋值只是复制引用，`original` 与 `entity` 指向同一对象，修改 `entity` 时 `original` 同步变化，快照失效。嵌套对象（如 `Address`）同样共享引用。
+Why not simply `var original = entity`? Assignment copies only the *reference*, so `original` and `entity` point to the same object. Modifying `entity` also changes `original`, invalidating the snapshot. Nested objects (e.g., `Address`) share references identically.
 
-`DeepCopy` 递归复制整个对象图，每个嵌套对象都创建新实例，副本与源完全独立。
+`DeepCopy` recursively duplicates the entire object graph: each nested object is instantiated anew, yielding a copy fully independent from the source.
 
-| 复制方式 | 顶层引用 | 嵌套对象 | 结果 |
-|---------|---------|---------|------|
-| 引用赋值（`=`） | 共享 | 共享 | 修改源影响副本，快照失效 |
-| 浅拷贝（字段级复制） | 独立 | 共享 | 顶层独立，嵌套仍受影响 |
-| 深拷贝（`Mapper.DeepCopy`） | 独立 | 独立 | 完全独立副本 |
+| Copy method | Top-level reference | Nested objects | Result |
+|-------------|---------------------|----------------|--------|
+| Reference assignment (`=`) | Shared | Shared | Modifying source affects copy — snapshot fails |
+| Shallow copy (field-level copy) | Independent | Shared | Top-level independent; nested objects still shared |
+| Deep copy (`Mapper.DeepCopy`) | Independent | Independent | Fully independent copy |
 
-深拷贝的典型应用：编辑表单快照、事务回滚、审计快照、缓存防篡改。
-
----
-
-## 2. 基础深拷贝
-
-调用 `Mapper.DeepCopy(src)`：
-
-[!code-csharp[同类型深拷贝](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
-
-[!code-csharp[同类型深拷贝 · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
-
-[!code-csharp[同类型深拷贝 · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
-
-结果是与源对象类型相同、内容相同、引用完全独立的副本。修改副本的任意嵌套属性不影响源对象。
-
-深拷贝与映射的区别：
-
-| 维度 | 映射（`Mapper.Map`） | 深拷贝（`Mapper.DeepCopy`） |
-|------|--------------------|---------------------------|
-| 目标类型 | 通常与源不同（实体 → DTO） | 与源相同 |
-| 语义 | 属性复制 + 转换 | 对象图克隆，断开引用 |
-| 典型场景 | 分层数据传递 | 快照、回滚、防篡改 |
-
-`DeepCopy` 对同类型对象复制时走深拷贝语义；跨类型时转发到映射路径（[深拷贝](../how-to/deep-copy/deep-copy.md)）。
+Typical use cases for deep copy: edit-form snapshots, transaction rollbacks, audit snapshots, cache immutability enforcement.
 
 ---
 
-## 3. 克隆后处理
+## 2. Basic Deep Copy
 
-克隆后要给副本打标记（如日志前缀），用带 Action 回调的重载：
+Call `Mapper.DeepCopy(src)`:
 
-[!code-csharp[带回调的深拷贝](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
+[!code-csharp[Same-type deep copy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
 
-[!code-csharp[带回调的深拷贝 · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
+[!code-csharp[Same-type deep copy · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
 
-[!code-csharp[带回调的深拷贝 · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
+[!code-csharp[Same-type deep copy · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
 
-回调参数为目标（副本），在复制完成后执行。适合快照打时间戳、审计标记等场景。
+The result is a copy with identical type and content as the source, but with *no shared references*. Modifying any nested property of the copy leaves the source unaffected.
 
----
+Differences between deep copy and mapping:
 
-## 4. 三种策略怎么选
+| Dimension | Mapping (`Mapper.Map`) | Deep copy (`Mapper.DeepCopy`) |
+|-----------|------------------------|-------------------------------|
+| Target type | Usually differs from source (e.g., Entity → DTO) | Same as source |
+| Semantics | Property copying + transformation | Object-graph cloning with reference isolation |
+| Typical use case | Layered data transfer | Snapshots, rollbacks, immutability enforcement |
 
-NCMapper 提供多种深拷贝策略，运行时通过 `DeepCopyProviderBase.Current` 切换：
-
-[!code-csharp[Fast 策略](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyFast)]
-
-[!code-csharp[ExpressionTree 策略](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
-
-[!code-csharp[JSON 策略](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
-
-| 策略 | 特点 | 适用场景 |
-|------|------|---------|
-| 源生成器（默认优先） | 编译期生成，零首次延迟 | 类型对已注册 `[MapFrom]`，绝大多数场景 |
-| Fast | 快速路径，不检测循环引用 | 对象图无环，性能优先 |
-| ExpressionTree | 完整检测，含循环引用防护 | 对象图可能成环（自引用、父子互指） |
-| JSON | 序列化 + 反序列化 | 跨程序集、需要过滤中间转换 |
-
-选择依据：默认不切换，走源生成器最优路径；对象图有环或类型不可静态解析时，切换 ExpressionTree；需要中间过滤时用 JSON。切换是全局的（`DeepCopyProviderBase.Current`），用完在 `finally` 恢复原值（示例代码即此模式）。
-
-策略决策表：
-
-| 判断 | 结论 |
-|------|------|
-| 对象图是否可能成环（自引用、父子互指）？ | 是 → ExpressionTree；否 → 默认 |
-| 类型是否含不可静态解析引用（object / 接口 / 动态）？ | 是 → ExpressionTree 或 JSON |
-| 是否需要在拷贝过程中做中间转换/过滤？ | 是 → JSON |
-| 性能敏感且图无环？ | 默认路径已足够（源生成器优先） |
-
-切换策略时用 `try/finally` 恢复 `Current`，避免影响后续调用（示例代码已演示）。
+When copying same-type objects, `DeepCopy` uses deep-copy semantics; for cross-type copies, it delegates to the mapping pipeline ([Deep Copy](../how-to/deep-copy/deep-copy.md)).
 
 ---
 
-## 5. 集合深拷贝
+## 3. Post-Clone Processing
 
-对象图包含集合时，`DeepCopy` 逐个元素克隆：
+To annotate the clone (e.g., add a log prefix), use the overload accepting an `Action` callback:
 
-[!code-csharp[列表深拷贝](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
+[!code-csharp[Deep copy with callback](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
 
-`List` / 数组 / `Dictionary` / `HashSet` 均支持：集合容器新建，元素独立克隆，源集合元素不共享引用。
+[!code-csharp[Deep copy with callback · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
 
-| 集合类型 | 拷贝行为 |
-|---------|---------|
-| `List<T>` | 新列表，元素独立克隆 |
-| `T[]` | 新数组，元素独立克隆 |
-| `Dictionary<K,V>` | 新字典，Key 保留，Value 独立克隆 |
-| `HashSet<T>` | 新集合，元素独立克隆 |
+[!code-csharp[Deep copy with callback · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
 
-混合嵌套（集合里又是集合、元素含导航对象）同样递归处理。快照场景中，实体关联的集合（如订单明细）会整体独立复制，还原时不会残留编辑痕迹。
+The callback receives the *target* (i.e., the copy) and executes *after* copying completes. Ideal for timestamping snapshots or adding audit markers.
 
 ---
 
-## 6. 深度限制
+## 4. Choosing Among the Three Strategies
 
-递归复制有深度上限（默认 `Mapper.MaxRecursionDepth`），防止深层或循环结构失控：
+NCMapper provides multiple deep-copy strategies, switchable at runtime via `DeepCopyProviderBase.Current`:
 
-[!code-csharp[深度限制演示](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_MaxRecursionDepth)]
+[!code-csharp[Fast strategy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyFast)]
 
-深度超限抛 `MapException`。正常业务对象图不会触顶；触发时先检查是否有意外成环（对象互相引用），而不是盲目调大上限。
+[!code-csharp[ExpressionTree strategy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
 
-深度上限的调整时机：
+[!code-csharp[JSON strategy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
 
-- 业务对象图层级确实超过默认值（如超深配置树）时才调大
-- 调大上限会放大递归开销与栈风险，谨慎使用
-- 成环结构调大上限无效，应先切断环（见常见坑 2）
+| Strategy | Characteristics | Use case |
+|----------|-----------------|----------|
+| Source Generator (default, preferred) | Compile-time generated; zero first-call overhead | Types registered with `[MapFrom]`; suitable for most scenarios |
+| Fast | Optimized path; *no cycle detection* | Acyclic object graphs; performance-critical paths |
+| ExpressionTree | Full validation, including cycle detection | Cyclic graphs (self-references, parent-child bidirectional links) |
+| JSON | Serialization + deserialization | Cross-assembly scenarios; intermediate filtering/transformation required |
 
-## 编辑快照的完整流程
+Selection guidance:  
+- **Default**: Prefer source generator unless constraints apply.  
+- **Cyclic graphs or unresolvable types** (e.g., `object`, interfaces, `dynamic`): Switch to `ExpressionTree` or `JSON`.  
+- **Intermediate filtering/transformation needed**: Use `JSON`.  
+- **Performance-sensitive & acyclic**: Default path suffices (source generator is optimal).  
 
-把本教程的组合起来，一个编辑页面的快照流程：
+Strategy switching is global (`DeepCopyProviderBase.Current`). Always restore the prior value in `finally` (as shown in sample code) to avoid affecting subsequent calls.
+
+Decision table:
+
+| Question | Decision |
+|----------|----------|
+| Might the object graph contain cycles (self-reference, parent-child mutual reference)? | Yes → `ExpressionTree`; No → default |
+| Does the type contain unresolvable references (`object`, interface, `dynamic`)? | Yes → `ExpressionTree` or `JSON` |
+| Is intermediate transformation/filtering required during copy? | Yes → `JSON` |
+| Is performance critical *and* the graph acyclic? | Default path already optimal (source generator first) |
+
+Always wrap strategy switches in `try/finally` to restore `Current`, preventing downstream impact (demonstrated in samples).
+
+---
+
+## 5. Deep Copying Collections
+
+When the object graph contains collections, `DeepCopy` clones each element individually:
+
+[!code-csharp[List deep copy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
+
+Supported collection types include `List<T>`, arrays, `Dictionary<K,V>`, and `HashSet<T>`: new containers are created, elements are independently cloned, and no references are shared with the source collection.
+
+| Collection type | Copy behavior |
+|-----------------|----------------|
+| `List<T>` | New list; elements independently cloned |
+| `T[]` | New array; elements independently cloned |
+| `Dictionary<K,V>` | New dictionary; keys preserved; values independently cloned |
+| `HashSet<T>` | New set; elements independently cloned |
+
+Nested combinations (e.g., collections containing collections, or elements with navigation properties) are handled recursively. In snapshot scenarios, associated collections (e.g., order line items) are fully and independently copied — restoring them leaves no trace of edits.
+
+---
+
+## 6. Recursion Depth Limit
+
+Recursive copying enforces a depth limit (default: `Mapper.MaxRecursionDepth`) to prevent runaway recursion on deeply nested or cyclic structures:
+
+[!code-csharp[Depth limit demo](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_MaxRecursionDepth)]
+
+Exceeding the limit throws `MapException`. Production object graphs rarely hit this ceiling; if triggered, first inspect for *unintended cycles* (mutual object references) rather than blindly increasing the limit.
+
+Guidelines for adjusting depth limit:
+
+- Increase *only* when your domain model genuinely exceeds the default (e.g., extremely deep configuration trees).
+- Raising the limit increases stack usage and recursion overhead — use sparingly.
+- Increasing the limit does *not* resolve cyclic structures — break cycles first (see Common Pitfalls #2).
+
+## Complete Snapshot Flow for Edit Pages
+
+Combining concepts from this tutorial, here’s the full flow for an edit-page snapshot:
 
 ```text
-1. 打开编辑页：original = Mapper.DeepCopy(entity)     // 快照
-2. 用户编辑：   表单绑定 entity，字段被修改
-3. 保存：       校验通过 → 提交 entity，丢弃快照
-4. 取消：       entity 从 original 还原（或重新加载）
+1. Open edit page: original = Mapper.DeepCopy(entity)     // Take snapshot
+2. User edits:      Form binds to entity — fields modified
+3. Save:            Validation passes → submit entity, discard snapshot
+4. Cancel:          Restore entity from original (or reload)
 ```
 
-要点：
+Key points:
 
-- 快照在页面打开时创建一次，不要在每次编辑后重建
-- 保存成功后显式丢弃快照，避免驻留
-- 还原时直接使用快照替换当前对象，或按快照字段回写
+- Create the snapshot *once* on page load — never rebuild after every edit.
+- Explicitly discard the snapshot after successful save to avoid memory retention.
+- On restore, either replace the current object with the snapshot *or* overwrite fields individually using snapshot values.
 
 ---
 
-## 运行验证
+## Run & Verify
 
 ```bash
 dotnet run --project samples/NCMapper.Samples -- --scenario 401
 ```
 
-场景 401 输出同类型、回调、三策略、集合、深度限制各子场景结果。
+Scenario 401 outputs results for same-type copy, callback usage, all three strategies, collection handling, and depth-limit testing.
 
 ---
 
-## 常见坑
+## Common Pitfalls
 
-| 坑 | 现象 | 改法 |
-|----|------|------|
-| 用引用赋值代替深拷贝 | 快照随编辑变化，取消还原失效 | 用 `Mapper.DeepCopy` 创建独立副本 |
-| 对象图有环却用 Fast 策略 | 递归死循环或深度超限异常 | 切换到 ExpressionTree 策略（含循环引用检测） |
-| 回调中把源的引用属性赋给副本 | 副本与源共享嵌套引用，独立失效 | 回调只改值类型或副本自身，不引入源的引用 |
-
----
-
-## 速查表
-
-| 场景 | API | 说明 |
-|------|-----|------|
-| 基本深拷贝 | `Mapper.DeepCopy(src)` | 递归复制对象图，独立副本 |
-| 克隆后处理 | `Mapper.DeepCopy(src, (s, t) => ...)` | 回调修改副本 |
-| 切换策略 | `DeepCopyProviderBase.Current = new XxxProvider()` | Fast / ExpressionTree / JSON |
-| 集合深拷贝 | `Mapper.DeepCopy(list)` | 容器新建，元素独立克隆 |
-| 深度上限 | `Mapper.MaxRecursionDepth` | 递归深度保护 |
-
-快照场景按"打开时快照、保存后丢弃、取消时还原"的流程使用即可，策略切换只在你遇到环或过滤需求时才需要。
-
-更多深拷贝边界（AOT 回退、循环引用防护）见 [深拷贝](../how-to/deep-copy/deep-copy.md) 的对应章节。
+| Pitfall | Symptom | Fix |
+|---------|---------|-----|
+| Using reference assignment instead of deep copy | Snapshot changes during editing — cancel/restore fails | Use `Mapper.DeepCopy` to create a truly independent copy |
+| Using Fast strategy on cyclic graphs | Infinite recursion or `MapException` due to depth overflow | Switch to `ExpressionTree` strategy (includes cycle detection) |
+| Assigning source’s reference properties inside callback | Copy shares nested references with source — independence lost | Callbacks should modify only value types or the copy itself — never assign source references |
 
 ---
 
-## 相关文档
+## Quick Reference Table
 
-- [深拷贝](../how-to/deep-copy/deep-copy.md)：策略机制与 AOT 行为
-- [快速开始](../getting-started/tutorial-15min.md)：15 分钟基础映射演练
-- [多源合成场景演练](./compose-tutorial.md)：聚合 DTO 的另一种思路
-- [ORM 投影场景演练](./orm-projection-tutorial.md)：查询侧数据组装
-- [映射配置所有权三原则](../explanation/semantics/mapping-config-ownership.md)
+| Scenario | API | Description |
+|----------|-----|-------------|
+| Basic deep copy | `Mapper.DeepCopy(src)` | Recursively clones the object graph into an independent copy |
+| Post-clone processing | `Mapper.DeepCopy(src, (s, t) => ...)` | Callback to mutate the copy after cloning |
+| Strategy switching | `DeepCopyProviderBase.Current = new XxxProvider()` | Choose `Fast` / `ExpressionTree` / `JSON` |
+| Collection deep copy | `Mapper.DeepCopy(list)` | New container; elements independently cloned |
+| Recursion depth limit | `Mapper.MaxRecursionDepth` | Protection against infinite recursion |
+
+For snapshot scenarios, follow the simple workflow: *snapshot on open → discard on save → restore on cancel*. Strategy switching is needed *only* when encountering cycles or requiring intermediate filtering.
+
+For advanced deep-copy edge cases (AOT fallback, cycle protection details), see the corresponding sections in [Deep Copy](../how-to/deep-copy/deep-copy.md).
+
+---
+
+## Related Documentation
+
+- [Deep Copy](../how-to/deep-copy/deep-copy.md): Strategy mechanics and AOT behavior  
+- [Quick Start](../getting-started/tutorial-15min.md): 15-minute foundational mapping walkthrough  
+- [Multi-Source Composition Scenario Walkthrough](./compose-tutorial.md): Alternative approach for aggregating DTOs  
+- [ORM Projection Scenario Walkthrough](./orm-projection-tutorial.md): Data assembly on query side  
+- [Three Principles of Mapping Configuration Ownership](../explanation/semantics/mapping-config-ownership.md)

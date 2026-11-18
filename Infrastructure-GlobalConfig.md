@@ -1,51 +1,46 @@
----
-wiki-id: how-to/infrastructure/global-config
-涉及诊断码: NCMAP001, NCMAP013, NCMAP020, NCMAP021, NCMAP022
-库版本: v1.0.6
-更新时间: 2026-09-30
----
+# Global Map Configuration
 
-# 全局映射配置（Global Map Config）
+## Overview
 
-## 概述
+`[assembly: MapDefaults]` is an assembly-level global configuration: declared once, it automatically applies to **all** mappings. It enables unified naming conventions, bulk ignoring of auditing/versioning fields, and standardized prefix/suffix handling—replacing repetitive per-property attributes like `[MapProperty]` or `[MapIgnore]`.
 
-`[assembly: MapDefaults]` 是程序集级全局配置：一次声明，**所有**映射自动生效。用于统一命名约定、批量忽略审计/版本字段、规范化前后缀，替代逐属性 `[MapProperty]` / `[MapIgnore]` 的重复劳动。
-
-**方向语义**：忽略清单分"双向"与"ToEntity 方向额外"两组——ToEntity 方向忽略 ⟺（双向清单命中）∨（ToEntity 清单命中）；ToDto 方向仅双向清单生效（ToDto 无额外清单）。"ToDto"= 目标类型标注了 `[MapFrom]` 的方向（Entity→DTO）；"ToEntity"= 反向（DTO→Entity，目标无 `[MapFrom]`）。
+**Directional semantics**: Ignore lists are split into two groups — “bidirectional” and “ToEntity-direction-only”. A property is ignored in the ToEntity direction if it matches *either* the bidirectional list *or* the ToEntity-specific list; in the ToDto direction, only the bidirectional list applies (no ToDto-specific ignore list).  
+- “ToDto” means the mapping direction where the *target type* is annotated with `[MapFrom]` (e.g., Entity → DTO).  
+- “ToEntity” means the reverse direction (e.g., DTO → Entity), where the target type has *no* `[MapFrom]` attribute.
 
 ```csharp
 [assembly: MapDefaults(
-    NamingStrategy = NamingStrategy.SnakeCase,     // 命名策略
-    Prefixes       = new[] { "Tbl" },              // 源属性名前缀剥离
-    Postfixes      = new[] { "Entity" },           // 源属性名后缀剥离
-    IgnoreNames    = new[] { "RowVersion", "CreatedAt" }, // 双向忽略：精确名
-    IgnoreTypes    = new[] { typeof(byte[]) },      // 双向忽略：类型全名
-    IgnoreNamePrefixes = new[] { "Internal" },      // 双向忽略：名前缀
-    IgnoreNameSuffixes = new[] { "Stamp" },         // 双向忽略：名后缀
-    IgnoreNamesToEntity = new[] { "ComputedField" },// 仅 ToEntity 方向忽略
-    IgnoreNamePrefixesToEntity = new[] { "Db" })    // 仅 ToEntity 方向：名前缀
+    NamingStrategy = NamingStrategy.SnakeCase,     // Naming strategy
+    Prefixes       = new[] { "Tbl" },              // Strip prefixes from source property names
+    Postfixes      = new[] { "Entity" },           // Strip suffixes from source property names
+    IgnoreNames    = new[] { "RowVersion", "CreatedAt" }, // Bidirectional ignore: exact name match
+    IgnoreTypes    = new[] { typeof(byte[]) },      // Bidirectional ignore: full type name match
+    IgnoreNamePrefixes = new[] { "Internal" },      // Bidirectional ignore: name prefix match
+    IgnoreNameSuffixes = new[] { "Stamp" },         // Bidirectional ignore: name suffix match
+    IgnoreNamesToEntity = new[] { "ComputedField" },// ToEntity-direction-only ignore: exact name match
+    IgnoreNamePrefixesToEntity = new[] { "Db" })    // ToEntity-direction-only ignore: name prefix match
 ```
 
-各参数精确语义见「参数详解」；清单上限 **8 项**，超限该清单降级"未设置"并报 NCMAP020。
+Precise semantics of each parameter are detailed in “Parameter Reference”; each list has a hard limit of **8 items**, and exceeding this limit causes that list to be downgraded to “unconfigured” and triggers diagnostic code NCMAP020.
 
-## 快速上手
+## Quick Start
 
-SnakeCase 策略下，蛇形源字段自动匹配驼峰目标属性，无需逐个标注：
+Under the `SnakeCase` naming strategy, snake_case source fields automatically match PascalCase target properties—no per-property annotations required:
 
 ```csharp
 public class UserEntity
 {
-    public string user_name { get; set; } = "";   // ← 自动匹配 UserName
+    public string user_name { get; set; } = "";   // ← Automatically matches UserName
 }
 
 [MapFrom(typeof(UserEntity))]
 public class UserDto
 {
-    public string UserName { get; set; } = "";    // 零标注
+    public string UserName { get; set; } = "";    // Zero-configuration
 }
 ```
 
-前后缀剥离自动消解命名差异（仅剥离**源侧**）：
+Prefix/suffix stripping automatically resolves naming mismatches (**source-side only**):
 
 ```csharp
 [assembly: MapDefaults(
@@ -54,303 +49,314 @@ public class UserDto
 
 public class TblUserEntity
 {
-    public int UserId { get; set; }               // 剥离 Tbl/Entity → 匹配 UserId
+    public int UserId { get; set; }               // Strips "Tbl"/"Entity" → matches UserId
 }
 
 public class UserDto
 {
-    public int UserId { get; set; }               // 零标注
+    public int UserId { get; set; }               // Zero-configuration
 }
 ```
 
-## 工作原理：匹配流水线
+## How It Works: The Matching Pipeline
 
-理解各参数之前，先看源属性 → 目标属性的匹配全过程（与源码 `NameCandidateResolver` 一一对应）：
+Before diving into individual parameters, understand the full matching flow from source property → target property (exactly mirrored by the source implementation `NameCandidateResolver`):
 
 ```
-① 源属性生成候选名集合
-    原名 + 剥缀变体（Prefixes/Postfixes 命中则生成，仅源侧）
-② 每个候选名按 NamingStrategy 归一化为比较键
-    Default/CaseSensitive → 原名；Snake/UpperSnake → 去下划线 + 转大写
-③ 比较键入"源字典"（撞键先到先得：声明序首个保留，后续同键丢弃）
-④ 目标属性名归一化（同一策略）后在源字典中查表 → 命中即匹配
-⑤ 忽略判定（fail-closed）：目标/源属性任一命中忽略清单 → 该映射对放弃
+① Source property generates a candidate name set:
+    Original name + stripped variants (if Prefixes/Postfixes match — source-side only)
+② Each candidate name is normalized into a comparison key using NamingStrategy:
+    Default/CaseSensitive → original name;
+    Snake/UpperSnake → remove underscores + uppercase all letters
+③ Comparison keys populate the "source dictionary" (first-come-first-served on key collision):
+    First declaration (by source property order) wins; subsequent same-key candidates are discarded
+④ Target property name is normalized (same strategy) and looked up in the source dictionary → match found
+⑤ Ignore evaluation (fail-closed): if *either* the target or source property matches any ignore rule → discard this mapping pair
 ```
 
-两个容易误判的细节：
+Two commonly misunderstood details:
 
-- **SnakeCase 的匹配面比"蛇形↔驼峰"更宽**：归一化是"去下划线+转大写"，所以 `user_name`、`USER_NAME`、`UserName`、`username` 归一化后都是 `USERNAME`——策略下**任意大小写与下划线组合只要去掉下划线后相同即可匹配**（Default 只忽略大小写、不忽略下划线）。
-- **扁平化拆解与段匹配不随策略**：`OrderItemName → Order.Item.Name` 的自动拆解在四种策略下均生效（段匹配固定 OrdinalIgnoreCase，四引擎一致：源生成器 / 运行时 Mapper.Map / ORM 投影 / Compose）；但**触发边界受策略同名命中影响**——SnakeCase 下源存在 `customer_name` 单段属性时，`CustomerName` 被单段命中，扁平化不触发；已匹配的扁平化映射**不参与策略重匹配**（源码 `ReplaceWithConfigAwareMatch` 对 `IsFlattened` 跳过）。
-- **全局忽略清单 × 扁平化/点路径（叶节点判定）**：扁平化（`OrderItemName → Order.Item.Name`）与点路径（`[MapProperty(typeof(Entity), "Order.Item.Name")]`）命中项的忽略判定粒度为**叶节点**（最终选中路径末段）——叶节点命中忽略清单 → 该属性不映射（四引擎一致：源生成器值模型管线 / 运行时 Mapper.Map / Dapper / ORM 投影）；**中间导航节点命中不判定**（如 `AuthorName` 的中间节点 `Author` 命中清单不生效，仅叶节点 `Name` 命中才跳过，与源生成器值模型管线一致）。投影侧该判定**不触发降级**：投影构建期直接跳过该属性（与内存映射同形态，非数据丢失路径，详见 [ORM Projection 设计](../../explanation/orm-projection-design.md) §11.1）。
-- **点路径显式支持**：`[MapProperty(typeof(Entity), "Order.Item.Name")]` 点路径四引擎对齐（源生成器 / 运行时 Mapper.Map / ORM 投影 / Compose(SourceGen)），与推导扁平化共享多段路径语义（SourcePath 规范形 + PathOrigin 区分来源）。失败为**显性可观测**：源生成器 NCMAP001/005 带失败段名与所在类型；运行时抛 MapConfigurationException（**显性失败**，不静默跳过）；投影跳过 + Trace。`[Mask]`/`[Convert]` × 点路径**已消费**（路径映射脱敏与转换生效；投影经降级链二步映射消费）。
-- **`[MapProperty].FromField` 恒字面匹配**：显式标注的字段名不随命名策略变化（OrdinalIgnoreCase 字面比较），策略匹配不会改写它。
+- **`SnakeCase` matching is broader than “snake_case ↔ PascalCase”**: Normalization is “remove underscores + uppercase”, so `user_name`, `USER_NAME`, `UserName`, and `username` all normalize to `USERNAME`. Thus, under `SnakeCase`, *any combination of case and underscores* matches as long as removing underscores yields identical text. (`Default` only ignores case—not underscores.)
+- **Flattened decomposition and segment matching are strategy-agnostic**: Automatic flattening like `OrderItemName → Order.Item.Name` works identically across all four strategies (flattening logic is fixed `OrdinalIgnoreCase`; consistent across all four engines: source generator / runtime `Mapper.Map` / ORM projection / `Compose`). However, **flattening activation is affected by strategy-based name collisions**: Under `SnakeCase`, if a single-segment source property `customer_name` exists, `CustomerName` will match it directly and *not* trigger flattening. Once a flattened mapping is selected, it **does not re-enter strategy-based matching** (source code `ReplaceWithConfigAwareMatch` skips `IsFlattened` candidates).
+- **Global ignore lists × flattened/segmented paths (leaf-node evaluation)**: For both flattening (`OrderItemName → Order.Item.Name`) and explicit dot-path attributes (`[MapProperty(typeof(Entity), "Order.Item.Name")]`), ignore evaluation operates at the **leaf node** (i.e., the final segment of the resolved path)—a leaf node matching any ignore rule causes the entire property to be skipped (consistent across all four engines: source generator value model pipeline / runtime `Mapper.Map` / Dapper / ORM projection). **Intermediate navigation nodes are *not* evaluated** (e.g., if `AuthorName`’s intermediate node `Author` matches an ignore rule, it has no effect; only leaf node `Name` matching matters — consistent with source generator value model pipeline). On the projection side, this evaluation **does not trigger fallback**: during projection build time, the property is simply omitted (same behavior as in-memory mapping—not a data-loss path; see [ORM Projection Design](../../explanation/orm-projection-design.md) §11.1 for details).
+- **Explicit dot-path support**: `[MapProperty(typeof(Entity), "Order.Item.Name")]` is fully aligned across all four engines (source generator / runtime `Mapper.Map` / ORM projection / `Compose(SourceGen)`), sharing multi-segment path semantics with inferred flattening (`SourcePath` canonical form + `PathOrigin` distinguishes origin). Failures are **explicitly observable**: source generator emits NCMAP001/005 with failing segment name and declaring type; runtime throws `MapConfigurationException` (**explicit failure**, never silent skip); projection omits + logs trace. `[Mask]`/`[Convert]` × dot-path are **fully consumed** (path-mapped masking and conversion apply; projection consumes via two-step fallback chain).
+- **`[MapProperty].FromField` always uses literal matching**: Explicitly specified field names are *never* transformed by naming strategies (they use `OrdinalIgnoreCase` literal comparison); strategy-based matching never overwrites them.
 
-## 参数详解
+## Parameter Reference
 
-### 1. `NamingStrategy` — 命名策略
+### 1. `NamingStrategy` — Naming Strategy
 
-| 项 | 值 |
-|----|----|
-| 类型 | `NamingStrategy` 枚举 |
-| 默认值 | `Default` |
-| 作用域 | 全局（所有映射） |
+| Item | Value |
+|------|-------|
+| Type | `NamingStrategy` enum |
+| Default | `Default` |
+| Scope | Global (applies to all mappings) |
 
-| 枚举值 | 匹配规则 | 归一化键示例 |
-|--------|----------|--------------|
-| `Default`（默认） | 忽略大小写同名匹配（现状行为，零变更） | `username` ↔ `UserName` |
-| `CaseSensitive` | 大小写敏感精确匹配（关闭忽略大小写） | `UserName` ↔ `UserName`；`username` ✗ |
-| `SnakeCase` | 去下划线 + 转大写后精确比较 | `user_name` ↔ `UserName` ↔ `USER_NAME` ↔ `username` |
-| `UpperSnakeCase` | 同上（归一化算法与 SnakeCase 等价，语义上用于全大写蛇形场景） | `USER_NAME` ↔ `UserName` |
+| Enum Value | Matching Rule | Normalized Key Example |
+|------------|----------------|--------------------------|
+| `Default` (default) | Case-insensitive exact name match (current default behavior, zero breaking change) | `username` ↔ `UserName` |
+| `CaseSensitive` | Case-sensitive exact match (disables case-insensitivity) | `UserName` ↔ `UserName`; `username` ✗ |
+| `SnakeCase` | Remove underscores + uppercase, then exact compare | `user_name` ↔ `UserName` ↔ `USER_NAME` ↔ `username` |
+| `UpperSnakeCase` | Same normalization algorithm as `SnakeCase` (semantically intended for all-uppercase snake_case scenarios) | `USER_NAME` ↔ `UserName` |
 
-**边界**：
+**Boundaries**:
 
-- 四种策略均保留自动扁平化；`CaseSensitive` 下必须逐字符一致才匹配。
-- 策略只影响"无显式标注"的匹配；`[MapProperty].FromField` 恒字面匹配（见上）。
-- 新增枚举值，switch 须带 default 分支。
+- All four strategies preserve automatic flattening; `CaseSensitive` requires *exact character-by-character* match.
+- Strategies affect *only unannotated* mappings; `[MapProperty].FromField` always uses literal matching (see above).
+- New enum values must be handled in `switch` statements with a `default` branch.
 
-### 2. `Prefixes` — 源属性名前缀剥离
+### 2. `Prefixes` — Source Property Name Prefix Stripping
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空（null = 未设置，继承下层） |
-| 上限 | 8 项（超限 → NCMAP020，该项降级未设置） |
-| 作用域 | 仅**源侧**（目标侧不剥缀） |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable (`null` = unconfigured, inherits from lower layer) |
+| Limit | 8 items (exceeding → NCMAP020, this list downgraded to unconfigured) |
+| Scope | **Source-side only** (no stripping applied to target side) |
 
-**匹配规则**：源属性名 `StartsWith(前缀, OrdinalIgnoreCase)` 且剥后名非空（`name.Length > prefix.Length`），生成"剥缀变体"参与匹配。剥离不区分大小写（`tblUser` 也命中 `Tbl`）。
+**Matching rule**: A source property name matches `StartsWith(prefix, OrdinalIgnoreCase)` *and* the resulting stripped name is non-empty (`name.Length > prefix.Length`) → generates a “stripped variant” for matching. Stripping is case-insensitive (`tblUser` matches prefix `"Tbl"`).
 
-**变体生成顺序**（`GetStripVariants`）：① 原名 → ② 剥每个命中前缀 → ③ 剥每个命中后缀 → ④ 先剥前缀再剥后缀（组合）。全部变体归一化后入源字典。
+**Variant generation order** (`GetStripVariants`):  
+① Original name →  
+② Strip each matched prefix →  
+③ Strip each matched postfix →  
+④ Strip prefix *then* postfix (combinatorial).  
+All variants are normalized (per `NamingStrategy`) before entering the source dictionary.
 
-**示例**：
+**Example**:
 
 ```csharp
 [assembly: MapDefaults(Prefixes = new[] { "Tbl", "Get" })]
 
 public class TblUserEntity
 {
-    public int TblUserId { get; set; }     // 剥 Tbl → UserId，匹配目标 UserId
-    public string GetName { get; set; }    // 剥 Get → Name，匹配目标 Name
+    public int TblUserId { get; set; }     // Strip "Tbl" → "UserId", matches target "UserId"
+    public string GetName { get; set; }    // Strip "Get" → "Name", matches target "Name"
 }
 
 public class UserDto { public int UserId { get; set; } public string Name { get; set; } }
 ```
 
-**边界（重要）**：
+**Boundaries (critical)**:
 
-- 剥缀只影响"查表键"，不改动属性本身。
-- **撞键先到先得**：源字典按属性声明序填充，先声明的属性（含其剥缀变体）抢占键，后声明属性同名键被丢弃。例：源同时有 `GetName`（声明在前）与 `Name`，且 `Prefixes=["Get"]` → `GetName` 的剥缀变体 `Name` 先入字典，`Name` 属性原名撞键被丢弃，目标 `Name` 绑定到 `GetName`。声明顺序影响绑定结果。
-- 剥缀与命名策略叠加：剥缀变体仍按策略归一化后再比较（如 SnakeCase 下 `Tbl_user_name` 剥 `Tbl` → `user_name` → 归一化匹配 `UserName`）。
+- Stripping affects *only the lookup key*, not the property itself.
+- **First-match-wins on key collision**: The source dictionary is populated in source property declaration order. The first property (including its stripped variants) to claim a key wins; later properties with the same key are discarded. Example: If source declares `GetName` *before* `Name`, and `Prefixes = ["Get"]`, then `GetName`’s stripped variant `Name` enters the dictionary first, causing the plain `Name` property’s original name to collide and be discarded. Target `Name` binds to `GetName`. Declaration order directly impacts binding outcomes.
+- Stripping and naming strategy combine: Stripped variants are still normalized per strategy (e.g., under `SnakeCase`, `Tbl_user_name` stripped of `"Tbl"` → `user_name` → normalized to match `UserName`).
 
-### 3. `Postfixes` — 源属性名后缀剥离
+### 3. `Postfixes` — Source Property Name Suffix Stripping
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空（null = 未设置） |
-| 上限 | 8 项 |
-| 作用域 | 仅**源侧** |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable (`null` = unconfigured) |
+| Limit | 8 items |
+| Scope | **Source-side only** |
 
-**匹配规则**：源属性名 `EndsWith(后缀, OrdinalIgnoreCase)` 且剥后名非空，生成"剥后缀变体"。与 `Prefixes` 的变体生成、撞键规则、策略叠加完全一致。
+**Matching rule**: A source property name matches `EndsWith(postfix, OrdinalIgnoreCase)` *and* the resulting stripped name is non-empty → generates a “stripped variant”. Variant generation, key collision rules, and strategy interaction are *identical* to `Prefixes`.
 
-**示例**：
+**Example**:
 
 ```csharp
 [assembly: MapDefaults(Postfixes = new[] { "Entity" })]
 
 public class UserEntity
 {
-    public int UserIdEntity { get; set; }  // 剥 Entity → UserId，匹配目标 UserId
+    public int UserIdEntity { get; set; }  // Strip "Entity" → "UserId", matches target "UserId"
 }
 
 public class UserDto { public int UserId { get; set; } }
 ```
 
-### 4. `IgnoreNames` — 双向按属性名精确忽略
+### 4. `IgnoreNames` — Bidirectional Exact-Name Ignore
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **双向**（ToDto 与 ToEntity 均生效） |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable |
+| Limit | 8 items |
+| Scope | **Bidirectional** (applies to both ToDto and ToEntity directions) |
 
-**匹配规则**：属性名 `OrdinalIgnoreCase` 精确比较——**不区分大小写**（`rowversion`、`ROWVERSION` 均命中 `RowVersion`）。命中即忽略（fail-closed），目标属性留空、源属性不参与候选。
+**Matching rule**: Property name matches `OrdinalIgnoreCase` exactly — **case-insensitive** (`rowversion`, `ROWVERSION` both match `"RowVersion"`). Match → ignore (fail-closed): target property remains unset; source property excluded from candidate set.
 
-**示例**：
+**Example**:
 
 ```csharp
 [assembly: MapDefaults(IgnoreNames = new[] { "RowVersion", "CreatedAt" })]
 
 public class UserEntity
 {
-    public string RowVersion { get; set; }  // 全局忽略 → DTO 无此字段
-    public DateTime CreatedAt { get; set; } // 同上
+    public string RowVersion { get; set; }  // Globally ignored → DTO has no such field
+    public DateTime CreatedAt { get; set; } // Same
 }
 ```
 
-### 5. `IgnoreTypes` — 双向按属性类型忽略
+### 5. `IgnoreTypes` — Bidirectional Type-Based Ignore
 
-| 项 | 值 |
-|----|----|
-| 类型 | `Type[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **双向** |
-| 匹配键 | 属性类型的 `Type.FullName`（`Ordinal` 精确比较） |
+| Item | Value |
+|------|-------|
+| Type | `Type[]`, nullable |
+| Limit | 8 items |
+| Scope | **Bidirectional** |
+| Matching key | `Type.FullName` (exact `Ordinal` comparison) |
 
-**匹配规则**：属性类型全名精确命中即忽略。要点：
+**Matching rule**: Exact `Type.FullName` match → ignore. Key points:
 
-- **开放泛型不匹配**：清单写 `typeof(List<>)` 不会命中 `List<string>`；须写封闭类型 `typeof(List<string>)`。且 MVP 对含泛型 arity 反引号（`List`1`）的全名不承诺（MSBuild 通道直接降级 NCMAP020；特性通道写的开放泛型类型会生成带反引号全名，同样无法命中）。
-- 数组类型写 `typeof(byte[])`，匹配键为 `System.Byte[]`（SourceGen 与运行时 `Type.FullName` 一致）。
-- 嵌套类型全名为 `Outer+Inner`（`+` 分隔）。
+- **Open generics do not match**: Listing `typeof(List<>)` will *not* match `List<string>`; you must specify closed types like `typeof(List<string>)`. MVP makes *no guarantee* about matching full names containing backticks for generic arity (e.g., `List`1`); MSBuild channel directly downgrades to NCMAP020; attribute-channel open generic types generate backticked full names that also fail to match.
+- Array types: Specify `typeof(byte[])`; matching key is `System.Byte[]` (consistent between SourceGen and runtime `Type.FullName`).
+- Nested types: Full name uses `+` separator (e.g., `Outer+Inner`).
 
-**典型场景**：按类型忽略适合"整类系统字段不参与映射"——如 ORM 并发令牌列（SQL Server `rowversion`/`timestamp` 列映射为 `byte[]`）、平台基础设施类型。
+**Typical use case**: Type-based ignore suits “entire categories of system fields excluded from mapping”—e.g., ORM concurrency token columns (SQL Server `rowversion`/`timestamp` mapped to `byte[]`), platform infrastructure types.
 
-**示例**：
+**Example**:
 
 ```csharp
-[assembly: MapDefaults(IgnoreTypes = new[] { typeof(byte[]) })]  // 所有 byte[] 属性全局忽略
+[assembly: MapDefaults(IgnoreTypes = new[] { typeof(byte[]) })]  // All byte[] properties globally ignored
 
 public class UserEntity
 {
-    public byte[] RowVersion { get; set; }    // SQL Server rowversion/timestamp（ORM 并发令牌）→ 忽略
-    public byte[] RowStamp { get; set; }      // 同上
+    public byte[] RowVersion { get; set; }    // SQL Server rowversion/timestamp (ORM concurrency token) → ignored
+    public byte[] RowStamp { get; set; }      // Same
 }
 ```
 
-**⚠️ 一刀切警告**：按类型忽略影响面最大——**所有**该类型的属性都不映射。若业务数据（图片、文件内容）也是 `byte[]`，会被一并忽略：改用 `IgnoreNames` 精确点名（只忽略 RowVersion/RowStamp），或给需要保留的目标属性加 `OverrideIgnore = true` 豁免。
+**⚠️ Warning: Blunt instrument** — Type-based ignore has the broadest impact: *all* properties of that type are excluded. If business data (e.g., images, file content) is also `byte[]`, it will be silently ignored. Prefer `IgnoreNames` for precise targeting (e.g., only `RowVersion`, `RowStamp`) or use `OverrideIgnore = true` on target properties you wish to retain.
 
-### 6. `IgnoreNamePrefixes` — 双向按属性名前缀忽略
+### 6. `IgnoreNamePrefixes` — Bidirectional Name-Prefix Ignore
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **双向** |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable |
+| Limit | 8 items |
+| Scope | **Bidirectional** |
 
-**匹配规则**：属性名 `StartsWith(前缀, OrdinalIgnoreCase)` 命中即忽略（不区分大小写）。
+**Matching rule**: Property name matches `StartsWith(prefix, OrdinalIgnoreCase)` → ignore (case-insensitive).
 
-**与 `Prefixes` 的本质区别**：`Prefixes` 是"剥掉前缀后**继续匹配**"，`IgnoreNamePrefixes` 是"命中前缀**直接放弃映射**"。
+**Key distinction vs. `Prefixes`**: `Prefixes` strips the prefix and *continues matching*; `IgnoreNamePrefixes` matches the prefix and *immediately discards the mapping*.
 
-**示例**：
+**Example**:
 
 ```csharp
 [assembly: MapDefaults(IgnoreNamePrefixes = new[] { "Internal" })]
 
 public class UserEntity
 {
-    public string InternalRemark { get; set; }  // Internal* → 忽略
-    public string InternalState { get; set; }   // 同上
+    public string InternalRemark { get; set; }  // "Internal*" → ignored
+    public string InternalState { get; set; }   // Same
 }
 ```
 
-### 7. `IgnoreNameSuffixes` — 双向按属性名后缀忽略
+### 7. `IgnoreNameSuffixes` — Bidirectional Property Name Suffix-Based Ignoring
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **双向** |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable |
+| Maximum items | 8 |
+| Scope | **Bidirectional** |
 
-**匹配规则**：属性名 `EndsWith(后缀, OrdinalIgnoreCase)` 命中即忽略。与 `Postfixes` 的区别同第 6 条：一个是"剥掉继续匹配"，一个是"直接放弃"。
+**Matching rule**: A property name is ignored if it ends with any of the specified suffixes (case-insensitive ordinal comparison via `EndsWith(…, OrdinalIgnoreCase)`). The distinction from `Postfixes` (see item #6) is the same: one “strips and continues matching”, while the other “abandons immediately”.
 
-**示例**：
+**Example**:
 
 ```csharp
 [assembly: MapDefaults(IgnoreNameSuffixes = new[] { "Stamp" })]
 
 public class UserEntity
 {
-    public string RowStamp { get; set; }     // *Stamp → 忽略
-    public string TimeStamp { get; set; }    // 同上
+    public string RowStamp { get; set; }     // *Stamp → ignored
+    public string TimeStamp { get; set; }    // same as above
 }
 ```
 
-### 8. `IgnoreNamesToEntity` — ToEntity 方向按名忽略
+### 8. `IgnoreNamesToEntity` — ToEntity-Direction Name-Based Ignoring
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **仅 ToEntity 方向**（DTO→Entity，目标无 `[MapFrom]`） |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable |
+| Maximum items | 8 |
+| Scope | **ToEntity direction only** (DTO → Entity; target type has no `[MapFrom]`) |
 
-**匹配规则**：与 `IgnoreNames` 相同（OrdinalIgnoreCase 精确），但仅 `isToDto=false` 时生效；与双向清单**取并集**。
+**Matching rule**: Same as `IgnoreNames` (case-insensitive ordinal exact match), but applies **only when `isToDto = false`**; merged (union) with bidirectional ignore lists.
 
-**生效时机说明**：ToEntity 方向是反向映射（如 `Mapper.Map<UserDto, UserEntity>(dto)`，目标 `UserEntity` 无 `[MapFrom]`）。该清单对**源生成器反向路径**与**运行时路径**同时生效：
+**When it takes effect**: The ToEntity direction refers to reverse mapping (e.g., `Mapper.Map<UserDto, UserEntity>(dto)`, where the target `UserEntity` has no `[MapFrom]`). This list applies to **both source generator reverse paths and runtime paths**:
 
-- **源生成器反向**（ F1 对齐）：反向快照构造时以 `isToDto=false` 应用全局忽略清单（三消费方——反向方法生成、模块初始化器注册、反向扩展生成——共用同一过滤后快照），命中属性跳过 + NCMAP013 登记；过滤后为空则反向方法/扩展不生成
-- **运行时**：`PropertyIgnoreChecker` 依据"目标类型是否标注 `[MapFrom]`"推导方向，无 `[MapFrom]` 即 ToEntity，`*ToEntity` 清单生效
+- **Source Generator Reverse Path** (F1-aligned): During reverse snapshot construction, the global ignore list is applied with `isToDto = false`. The same filtered snapshot is used by all three consumers — reverse method generation, module initializer registration, and reverse extension generation. Properties matching this list are skipped and reported as diagnostic `NCMAP013`. If the filtered list becomes empty, no reverse methods or extensions are generated.
+- **Runtime Path**: `PropertyIgnoreChecker` infers direction based on whether the target type is annotated with `[MapFrom]`. Absence of `[MapFrom]` implies ToEntity direction, and the `*ToEntity` lists take effect.
 
-**示例**：
+**Example**:
 
 ```csharp
 [assembly: MapDefaults(IgnoreNamesToEntity = new[] { "ComputedField" })]
 
 public class UserDto
 {
-    public string ComputedField { get; set; }   // 反向映射回实体时忽略
+    public string ComputedField { get; set; }   // ignored during reverse mapping back to entity
 }
 ```
 
-### 9. `IgnoreTypesToEntity` — ToEntity 方向按类型忽略
+### 9. `IgnoreTypesToEntity` — ToEntity-Direction Type-Based Ignoring
 
-| 项 | 值 |
-|----|----|
-| 类型 | `Type[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **仅 ToEntity 方向** |
+| Item | Value |
+|------|-------|
+| Type | `Type[]`, nullable |
+| Maximum items | 8 |
+| Scope | **ToEntity direction only** |
 
-**匹配规则**：与 `IgnoreTypes` 相同（`Type.FullName` Ordinal 精确），仅 `isToDto=false` 生效。典型场景：DTO 中的临时大对象字段（如 `byte[]` 附件）不写回实体。
+**Matching rule**: Same as `IgnoreTypes` (`Type.FullName` ordinal exact match), but applies **only when `isToDto = false`**. Typical use case: transient large-object fields in DTOs (e.g., `byte[]` attachments) that should not be written back to entities.
 
-### 10. `IgnoreNamePrefixesToEntity` — ToEntity 方向按名前缀忽略
+### 10. `IgnoreNamePrefixesToEntity` — ToEntity-Direction Name Prefix-Based Ignoring
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **仅 ToEntity 方向** |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable |
+| Maximum items | 8 |
+| Scope | **ToEntity direction only** |
 
-**匹配规则**：与 `IgnoreNamePrefixes` 相同（OrdinalIgnoreCase 前缀命中），仅 `isToDto=false` 生效。
+**Matching rule**: Same as `IgnoreNamePrefixes` (case-insensitive ordinal prefix match), but applies **only when `isToDto = false`**.
 
-### 11. `IgnoreNameSuffixesToEntity` — ToEntity 方向按名后缀忽略
+### 11. `IgnoreNameSuffixesToEntity` — ToEntity-Direction Name Suffix-Based Ignoring
 
-| 项 | 值 |
-|----|----|
-| 类型 | `string[]`，可空 |
-| 上限 | 8 项 |
-| 作用域 | **仅 ToEntity 方向** |
+| Item | Value |
+|------|-------|
+| Type | `string[]`, nullable |
+| Maximum items | 8 |
+| Scope | **ToEntity direction only** |
 
-**匹配规则**：与 `IgnoreNameSuffixes` 相同（OrdinalIgnoreCase 后缀命中），仅 `isToDto=false` 生效。
+**Matching rule**: Same as `IgnoreNameSuffixes` (case-insensitive ordinal suffix match), but applies **only when `isToDto = false`**.
 
-> **ToEntity 组使用提醒**：SourceGen 编译期对 `[MapFrom]` 类型只产出 ToDto 方向映射（源码 `isToDto = true` 硬编码），因此 `*ToEntity` 清单在源生成路径不参与；它服务于**运行时反向映射**。若你的场景完全不走运行时反向映射，`*ToEntity` 清单不会产生任何效果。
+> **Note on `*ToEntity` Lists**: SourceGen emits ToDto-direction mappings only for types annotated with `[MapFrom]` (source code hardcodes `isToDto = true`). Therefore, `*ToEntity` lists do **not participate in the source generation path**, but serve **runtime reverse mapping** exclusively. If your scenario never uses runtime reverse mapping, `*ToEntity` lists have no effect.
 
-## 豁免机制（OverrideIgnore）
+## Override Mechanism (`OverrideIgnore`)
 
-全局忽略是 fail-closed（命中即忽略），但目标属性可通过显式特性声明**映射对级豁免**：
+Global ignoring is fail-closed (a match results in immediate ignoring), but individual target properties can explicitly declare **per-mapping-pair overrides**:
 
 ```csharp
-[MapProperty(OverrideIgnore = true)]        // 四选一即可豁免整对
-// 或 [Convert(OverrideIgnore = true)] / [Mask(OverrideIgnore = true)] / [ConvertBack(OverrideIgnore = true)]
-public string RowVersion { get; set; }      // 命中全局忽略，但被显式救回
+[MapProperty(OverrideIgnore = true)]        // Any one of these suffices to override the entire pair
+// or [Convert(OverrideIgnore = true)] / [Mask(OverrideIgnore = true)] / [ConvertBack(OverrideIgnore = true)]
+public string RowVersion { get; set; }      // matches global ignore, but explicitly restored
 ```
 
-**规则**：
+**Rules**:
 
-- 豁免覆盖五特性：`[MapProperty]` / `[Convert]` / `[Mask]` / `[ConvertBack]` / `[MapFormat]`，任一带 `OverrideIgnore=true` 即豁免**整对映射**（源、目标两侧的全局判定均跳过）。
-- 豁免判定挂在**目标属性**上。
-- **`[MapIgnore]` 不参与豁免**：属性级显式忽略恒生效。同一属性既标 `[MapIgnore]` 又标 `OverrideIgnore=true` 是矛盾配置，源生成器报 **NCMAP022**（Warning）。
-- 显式标注（五特性）命中全局忽略但未声明 `OverrideIgnore` → 源生成器报 **NCMAP021**（Warning + 双向处置指引：要么删标注随全局忽略，要么加 `OverrideIgnore=true` 救回）。
+- Overrides apply to five attributes: `[MapProperty]`, `[Convert]`, `[Mask]`, `[ConvertBack]`, and `[MapFormat]`. Any one of them with `OverrideIgnore = true` bypasses **the entire mapping pair**, skipping global ignore checks on both source and target sides.
+- Override evaluation occurs on the **target property**.
+- `[MapIgnore]` does **not support overriding**: Property-level explicit ignore always takes precedence. Declaring both `[MapIgnore]` and `OverrideIgnore = true` on the same property is a contradictory configuration, causing the source generator to emit diagnostic **NCMAP022** (Warning).
+- If an explicit attribute (one of the five) matches a global ignore rule but omits `OverrideIgnore = true`, the source generator emits diagnostic **NCMAP021** (Warning + bidirectional guidance: either remove the attribute to follow global ignore, or add `OverrideIgnore = true` to restore the mapping).
 
-**与三原则的边界（域外对象）**：全局忽略清单（`IgnoreNames`/`IgnoreTypes`/`IgnoreNamePrefixes`/`IgnoreNameSuffixes`）是**程序集级全局配置**，不属于任何类、也不是映射配置标注，因此不受"属性级标注跟随类锚"约束——无锚类同样会被全局忽略命中。同类域外对象还有三类：嵌套按名递归（按名匹配的基线行为）、类级 `[MapTree]`（树构建定义，`ToTreeList` 调用即激活）、`[MapSubclass]`（缺锚由专用诊断 `NCMAP_F49` 提示）。三原则的白话说明见 [映射配置所有权三原则](../../explanation/semantics/mapping-config-ownership.md)。
+**Boundary with the Three Principles (Out-of-Class Objects)**: Global ignore lists (`IgnoreNames`, `IgnoreTypes`, `IgnoreNamePrefixes`, `IgnoreNameSuffixes`) are **assembly-level global configurations**, not tied to any class nor declared as mapping annotations. Thus, they are **not constrained** by the “attribute anchoring to class” rule — even unanchored types may match global ignores. Other out-of-class objects include:
+- Nested name-based recursion (baseline behavior for name matching),
+- Class-level `[MapTree]` (tree construction definition, activated by `ToTreeList` calls),
+- `[MapSubclass]` (missing anchor is flagged by dedicated diagnostic `NCMAP_F49`).  
+A plain-language explanation of the Three Principles appears in [Mapping Configuration Ownership — Three Principles](../../explanation/semantics/mapping-config-ownership.md).
 
-## 三层优先链
+## Three-Tier Priority Chain
 
-逐项非空覆盖，细粒度层优先：
+Non-null entries override top-down, with finer-grained layers taking precedence:
 
 ```
-属性级标注（[MapProperty] / [MapIgnore] / [Convert] / [Mask]）
+Property-level attributes ([MapProperty] / [MapIgnore] / [Convert] / [Mask])
       >  [assembly: MapDefaults]
-      >  MSBuild 属性（<NCMapperNamingStrategy> 等，buildTransitive targets 通道）
-      >  内建默认（Default 策略 + 空清单）
+      >  MSBuild properties (e.g., `<NCMapperNamingStrategy>`, delivered via `buildTransitive` targets)
+      >  Built-in defaults (Default strategy + empty lists)
 ```
 
-MSBuild 通道（仅对参与源生成的编译单元生效；清单分隔符为逗号 `,`，非分号——分号在 editorconfig 值语法中是行内注释符会截断；11 个属性全名单见下）：
+MSBuild channel (applies only to compilation units participating in source generation; list items are comma-separated `,`, **not semicolon** — semicolons are line-end comments in editorconfig syntax and would truncate values; full list of 11 properties below):
 
 ```xml
 <PropertyGroup>
@@ -360,7 +366,7 @@ MSBuild 通道（仅对参与源生成的编译单元生效；清单分隔符为
 </PropertyGroup>
 ```
 
-完整属性白名单（`src/NCMapper/NCMapper.targets` 的 `CompilerVisibleProperty`）：
+Complete whitelist of MSBuild properties (`CompilerVisibleProperty` in `src/NCMapper/NCMapper.targets`):
 
 ```
 NCMapperNamingStrategy
@@ -371,48 +377,48 @@ NCMapperIgnoreTypesToEntity     NCMapperIgnoreNamesToEntity
 NCMapperIgnoreNamePrefixesToEntity  NCMapperIgnoreNameSuffixesToEntity
 ```
 
-> 无 `[MapFrom]` 的运行时回退路径不读 MSBuild 属性（仅源生成编译单元可见）。
+> Runtime fallback paths (for assemblies without `[MapFrom]`) do **not read MSBuild properties**, which are visible only to source-generation compilation units.
 
-## 冻结语义（两段式）
+## Freeze Semantics (Two-Phase)
 
-1. **注册**：源生成器编译期读取 `[assembly: MapDefaults]`，生成 `Mapper.RegisterGeneratedConfig` 快照注册代码
-2. **冻结**：首次映射/`Validate()` 触发——冻结后配置不可修改（无修改入口）
+1. **Registration**: At compile time, the source generator reads `[assembly: MapDefaults]` and generates `Mapper.RegisterGeneratedConfig` snapshot registration code.
+2. **Freezing**: Triggered by the first mapping operation or `Validate()` call — after freezing, configuration becomes immutable (no modification API exists).
 
-多程序集各自声明不同配置时，首次冻结抛 `MapConfigurationException` 并列出冲突程序集名（fail-fast）；内容一致则幂等合并（清单顺序差异不误判冲突）。`Mapper.GetGlobalConfig()` 返回只读视图（不可变，调试/断言用）。
+When multiple assemblies declare conflicting configurations, the first freeze throws `MapConfigurationException`, listing conflicting assembly names (fail-fast). Identical configurations are idempotently merged (differences in list order do not trigger conflict detection). `Mapper.GetGlobalConfig()` returns a read-only view (immutable; intended for debugging and assertions).
 
-**回退通道**：无源生成代码的程序集（无 `[MapFrom]` 类型），`Mapper` 通过反射读取 `[assembly: MapDefaults]` 兜底。
+**Fallback Channel**: For assemblies lacking source-generated code (i.e., containing no `[MapFrom]` types), `Mapper` falls back to reflection-based reading of `[assembly: MapDefaults]`.
 
-## 读取与调试
+## Reading and Debugging
 
-[!code-csharp[读取全局配置只读视图](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal)]
+[!code-csharp[Reading global config read-only view](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal)]
 
-适用于调试、日志、测试断言；清单底层数组不外泄。
+Useful for debugging, logging, and test assertions; underlying list arrays are never exposed.
 
-## 诊断规则
+## Diagnostic Rules
 
-| 诊断 | 严重度 | 触发条件 |
-|------|--------|----------|
-| NCMAP020 | Warning | 配置值非法（枚举越界、清单超 8 项、复杂类型全名）→ 该项降级"未设置"，不阻断编译 |
-| NCMAP021 | Warning | 显式标注（`[MapProperty]`/`[Convert]`/`[ConvertBack]`/`[Mask]`/`[MapFormat]`）命中全局忽略且无 `OverrideIgnore` → 双向处置指引 |
-| NCMAP022 | Warning | `[MapIgnore]` 与 `OverrideIgnore=true` 同标（矛盾配置） |
+| Diagnostic | Severity | Trigger Condition |
+|------------|----------|-------------------|
+| NCMAP020 | Warning | Invalid configuration value (e.g., enum out of bounds, list exceeding 8 items, invalid fully qualified type name) → that item is downgraded to “unconfigured”, without blocking compilation |
+| NCMAP021 | Warning | An explicit attribute (`[MapProperty]`/`[Convert]`/`[ConvertBack]`/`[Mask]`/`[MapFormat]`) matches a global ignore rule but lacks `OverrideIgnore` → bidirectional resolution guidance |
+| NCMAP022 | Warning | `[MapIgnore]` and `OverrideIgnore = true` coexist on the same property (contradictory configuration) |
 
-## 可运行演示（场景 606）
+## Runnable Demo (Scenario 606)
 
-[!code-csharp[命名策略与忽略清单（SnakeCase 匹配 + 全局忽略）](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_StrategyAndIgnore)]
+[!code-csharp[Naming Strategy and Ignore Lists (SnakeCase Matching + Global Ignore)](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_StrategyAndIgnore)]
 
-[!code-csharp[Fluent 豁免门与命名策略交互（overrideIgnore 救回全局忽略字段）](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_FluentInteract)]
+[!code-csharp[Fluent Override Gate Interacting with Naming Strategy (overrideIgnore restores globally ignored field)](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_FluentInteract)]
 
-## 迁移对照
+## Migration Comparison
 
-- **迁移前**：逐属性 `[MapProperty(FromField="user_name")]` + 逐个 `[MapIgnore]`
-- **迁移后**：`[assembly: MapDefaults(NamingStrategy = SnakeCase, IgnoreNames = [...])]`，DTO 零标注
+- **Before migration**: Per-property `[MapProperty(FromField="user_name")]` + per-property `[MapIgnore]`.
+- **After migration**: `[assembly: MapDefaults(NamingStrategy = SnakeCase, IgnoreNames = [...])]`, zero annotations on DTOs.
 
-可运行示例位于 `samples/NCMapper.Samples/`（场景 606，两路径映射结果一致性校验）。
+Runnable examples reside in `samples/NCMapper.Samples/` (Scenario 606, verifying consistency across two mapping paths).
 
-核心示例源码（单点同源）：
+Core example source (single-source-of-truth):
 
-[!code-csharp[全局配置生效（MapGlobal）](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal)]
+[!code-csharp[Global config in effect (MapGlobal)](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal)]
 
-[!code-csharp[全局配置生效（MapGlobal） · RunSummary](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_RunSummary)]
+[!code-csharp[Global config in effect (MapGlobal) · RunSummary](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_RunSummary)]
 
-[!code-csharp[全局配置生效（MapGlobal） · Run](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_Run)]
+[!code-csharp[Global config in effect (MapGlobal) · Run](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_Run)]

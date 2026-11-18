@@ -1,123 +1,116 @@
----
-wiki-id: how-to/mapping/map-list-into
-涉及诊断码: （无）
-库版本: v1.0.8
-更新时间: 2026-09-15
----
+# `MapListInto`: Batch In-Place Mapping (Reuse Scenarios)
 
-# MapListInto 批量就地映射（复用场景）
+In high-frequency batch scenarios where you want to avoid allocating a new target object for each source element, use `MapListInto` to populate a **caller-preallocated destination array** element-by-element, overwriting only the mapped fields. The same array can be reused across multiple invocations; in reuse scenarios, the top-level object graph incurs zero allocations.
 
-高频批量场景下，若不想每个元素都分配新的目标对象，用 `MapListInto` 把源集合逐元素填充进**调用方预分配的目标数组**，仅覆盖映射字段。同一数组可跨调用复用，复用场景下顶层对象图零分配。
+**Comparative value**: `MapList` allocates a brand-new `List<T>` and `N` DTO instances on every call; `MapListInto` reuses a preallocated destination array, resulting in zero top-level allocations per invocation. This makes it ideal for high-frequency UI list refreshes, bulk synchronization into long-lived buffers, and similar scenarios—avoiding GC pressure caused by full allocation on every iteration.
 
-对比价值：`MapList` 每次调用全量分配新 List + N 个 DTO；`MapListInto` 复用预分配目标数组，调用顶层零分配。适合 UI 列表高频刷新、批量同步到常驻缓冲区等场景，避免每轮全量分配带来的 GC 压力。
+Core API: `Mapper.MapListInto<TSource, TTarget>(sources, destination, action?)`
 
-核心 API：`Mapper.MapListInto<TSource, TTarget>(sources, destination, action?)`
+## Usage
 
-## 用法
+Preallocate the array once and initialize each element. On each call, perform in-place population (types share the same origin as `UserEntity`/`UserDto` in the samples):
 
-一次性预分配数组并初始化每个元素，每次调用就地填充（类型与 samples 的 `UserEntity`/`UserDto` 同源）：
+[!code-csharp[MapListInto batch in-place mapping method](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListInto)]
 
-[!code-csharp[MapListInto 批量就地映射方法](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListInto)]
+## Reuse Loop (Preallocation + Cross-Iteration Reuse)
 
-## 复用循环（预分配 + 跨轮复用）
+Reuse the same array across pages or streaming batches; only mapped fields are overwritten per iteration:
 
-分页/流式场景复用同一数组，每轮仅覆盖映射字段：
+[!code-csharp[MapListInto reuse loop](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListIntoReuse)]
 
-[!code-csharp[MapListInto 复用循环](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListIntoReuse)]
+The caller’s preallocation strategy and per-page population scheduling is demonstrated in the `BasicMapping_MapListIntoReuse` snippet above (`dotnet run --scenario 201`).
 
-调用方预分配与多页逐轮填充的调度演示见上方 `BasicMapping_MapListIntoReuse` 片段（`dotnet run --scenario 201`）。
+**Key points**:
 
-**要点**：
+- **Reuse contract**: The caller must preallocate `destination` and initialize each element (`destination[i] != null`). Null slots are **skipped silently (no exception)** (C5); unmapped fields retain residual values from the previous iteration (C6), and must be cleaned up manually if needed.
+- **Length contract**: `destination.Length >= sources.Count`. Only the first `sources.Count` slots are populated; excess slots retain their original values (C3); insufficient length throws `ArgumentException`; `destination == null` throws `ArgumentNullException` (checked first, C1).
+- `sources == null` returns immediately without populating (C8); `action(src, dst)` is invoked after mapping each element (C10), with semantics identical to `MapList`.
+- Nested reference properties are newly instantiated per iteration (C7): `dst.Address = Map(src.Address)`, not updated in-place. Zero top-level allocation ≠ zero allocation across the entire object graph.
+- Registered types (annotated with `[MapFrom]`) use source-generated batch delegates; unregistered types fall back to runtime expression trees. Both paths fully honor the reuse contract.
+- Performance (measured on 2026-08-20 under load: 16 threads, median of 3 runs, DATAS disabled): Scaling efficiency 0.66–0.71 (TPS_16T / TPS_1T / 16); 1-thread throughput is 5.2×–5.6× that of `MapList` in the same run. See [Performance](../infrastructure/performance.md) §3 for details.
 
-- 复用契约：调用方负责预分配 destination 并初始化每个元素（`destination[i] != null`）。null 槽位被**跳过且不抛异常**（C5）；未映射字段保留上轮残留值（C6），按需自行清理
-- 长度契约：`destination.Length >= sources.Count`，仅填充前 sources.Count 个槽位，超量槽位保持原值（C3）；长度不足抛 `ArgumentException`；`destination == null` 抛 `ArgumentNullException`（最先检查，C1）
-- `sources == null` 直接返回不填充（C8）；`action(src, dst)` 在每元素映射完成后调用（C10），语义与 `MapList` 一致
-- 嵌套引用属性每轮新建子对象（C7）：`dst.Address = Map(src.Address)`，非就地更新。顶层零分配不等于全图零分配
-- 已注册类型（[MapFrom]）走源生成器批量委托，未注册类型回退运行时表达式树，两条路径均满足复用契约
-- 性能（20260820 负载实测，16 线程，3 轮中位数，DATAS 关闭）：缩放效率 0.66-0.71（TPS_16T/TPS_1T/16），1T 吞吐为同轮 MapList 的 5.2×-5.6×；详见 [性能](../infrastructure/performance.md) §3
+## Null Handling Semantics (Process and Rationale)
 
-## null 处理语义（过程与意义）
+`MapListInto` handles `null` at two levels: entry-point validation and per-slot element-level processing. The semantic goal is to guarantee that — *under the “reuse existing array” premise* — the destination array remains safe under any input: no `null` writes, no unintended clearing of existing data.
 
-`MapListInto` 对 null 的处理分两层：入口校验与元素级逐槽位处理。语义目标是在"复用已有数组"的前提下，目标数组在任何输入下都不会被写坏（不会写入 null、不会清空已有数据）。
+### Entry-Point Validation (Executed in Order)
 
-### 入口校验（按顺序执行）
-
-| 顺序 | 条件 | 行为 | 编号 | 设计意义 |
+| Order | Condition | Behavior | ID | Design Rationale |
 |---|---|---|---|---|
-| 1 | `destination == null` | 抛 `ArgumentNullException` | C1 | 优先级最高。预分配目标是调用契约的核心，契约被违反必须显式暴露，不能静默吞掉 |
-| 2 | `sources == null` | 直接返回，不做任何填充 | C8 | 空源视为无操作。不豁免 C1（destination 为 null 仍抛） |
-| 3 | `destination.Length < sources.Count` | 抛 `ArgumentException` | C2 | 防越界，显式失败优于静默写错 |
+| 1 | `destination == null` | Throws `ArgumentNullException` | C1 | Highest priority. Preallocating the destination is core to the contract; violation must be explicitly surfaced—not silently swallowed. |
+| 2 | `sources == null` | Returns immediately, performs no population | C8 | Empty source is treated as a no-op. Does *not* exempt C1 (if `destination` is `null`, still throws). |
+| 3 | `destination.Length < sources.Count` | Throws `ArgumentException` | C2 | Prevents buffer overrun. Explicit failure is safer than silent corruption. |
 
-### 元素级逐槽位处理
+### Per-Slot Element-Level Processing
 
-| 条件 | 行为 | 编号 | 设计意义 |
+| Condition | Behavior | ID | Design Rationale |
 |---|---|---|---|
-| 源元素为 null | 该槽位**保持原值**，不覆盖 | C4 | "有数据才更新"：源无数据则不动目标，避免破坏常驻目标数组中上轮已有的有效内容 |
-| 目标槽位为 null | **跳过**（no-op），不抛异常 | C5 | 更新对象须已存在；null 目标无可赋值对象，宽容跳过而非报错。入口不做逐元素预校验 |
-| 槽位下标 ≥ sources.Count | 保持原值 | C3 | 仅填充前 sources.Count 个槽位，超量槽位不动 |
+| Source element is `null` | Slot **retains its original value**, no overwrite | C4 | “Update only when data is present”: absence of source data leaves the target unchanged, preserving valid prior content in long-lived destination arrays. |
+| Destination slot is `null` | **Skipped** (no-op), no exception thrown | C5 | Target object must already exist to be updated; a `null` destination has no object to assign to. Per-element pre-validation is *not* performed at the entry point. |
+| Slot index ≥ `sources.Count` | Retains original value | C3 | Only the first `sources.Count` slots are populated; excess slots remain untouched. |
 
-### 组合效果
+### Combined Effect
 
-只对「源非 null 且 目标非 null」的槽位执行更新，其余槽位保持调用前状态。因此目标数组在多次刷新复用中始终安全、稳定、可预测。
+Updates occur *only* for slots where both the source element *and* the destination slot are non-`null`. All other slots retain their pre-call state. Thus, the destination array remains safe, stable, and predictable across repeated reuse and refresh cycles.
 
-典型场景：UI 表格常驻 100 行数据，每 5 秒从服务端拉取新数据 `MapListInto` 刷新。某次查询某行无结果（源元素 null），该行保持上一轮数据显示，不闪空；目标数组某槽位尚未初始化（null），该槽位跳过，下次初始化后正常更新。
+**Typical scenario**: A UI table holds 100 persistent rows. Every 5 seconds, fresh data is pulled from the server and applied via `MapListInto`. If one row is missing in a given fetch (source element is `null`), that row retains its prior display—no flash-to-blank. If a destination slot hasn’t yet been initialized (`null`), that slot is skipped and will update normally once initialized in a future iteration.
 
-### 更新语义：有数据才更新（非 diff）
+### Update Semantics: “Update Only When Data Is Present” (Non-Diff)
 
-`MapListInto` 不做"值是否变化"的检测（非 diff 语义）。只要源元素非 null 且目标槽位非 null，就**无条件覆盖写入**，即使新旧值完全相同也会赋值。跳过只发生在两种情况下：
+`MapListInto` does *not* detect whether values have changed (i.e., it is **not diff-based**). As long as the source element is non-`null` *and* the destination slot is non-`null`, it **unconditionally overwrites**, even if old and new values are identical. Skipping occurs *only* in two cases:
 
-- 源元素为 null（无数据来源，C4 保持原值）
-- 目标槽位为 null（无可更新对象，C5 no-op）
+- Source element is `null` (no data to apply → retain original value, C4)
+- Destination slot is `null` (no object to update → no-op, C5)
 
-这是**数据驱动的跳过**，不是变化驱动的跳过：不比较新旧值，不提供"相同则不写"的优化。
+This is **data-driven skipping**, not change-driven skipping: no old-vs-new comparison is performed; no “skip if unchanged” optimization is provided.
 
-### 多路径保障：四条执行路径 null 语义一致
+### Multi-Path Guarantees: Consistent Null Semantics Across All Four Execution Paths
 
-`MapListInto` 根据类型注册状态与配置走不同执行路径，但 **C4/C5 语义在每条路径上完全一致**：
+`MapListInto` routes execution based on type registration status and configuration—but **C4/C5 semantics are strictly identical across all paths**:
 
-| 执行路径 | 触发条件 | 元素级 null 处理 |
+| Execution Path | Trigger Condition | Per-Element Null Handling |
 |---|---|---|
-| Pipeline 内联 | Pipeline 开启时 | src null 保持原值（C4）；dst null 跳过（C5） |
-| 源生成器批量委托 | [MapFrom] 已注册类型 | 数组快速路径与通用索引循环均有双重 null 守卫（C4/C5） |
-| UpdateAction 循环 | 生成 Update 方法可用 | src null 保持原值（C4）；dst null 由生成方法内部防护 |
-| MapperBase 回退 | 未注册类型运行时路径 | 防御性 return + 元素级 C4/C5 |
+| Pipeline inline | Pipeline enabled | `src == null` → retain original (C4); `dst == null` → skip (C5) |
+| Source-generator batch delegate | Type registered with `[MapFrom]` | Fast array path and generic indexed loop both enforce dual null guards (C4/C5) |
+| `UpdateAction` loop | Generated `Update` method available | `src == null` → retain original (C4); `dst == null` → guarded internally by generated method |
+| `MapperBase` fallback | Unregistered type, runtime path | Defensive `return` + per-element C4/C5 enforcement |
 
-无论走哪条路径，null 处理行为一致：已注册类型与未注册类型、Pipeline 开关与否，得到的语义完全相同。
+Regardless of execution path—whether registered/unregistered, Pipeline on/off—the null-handling behavior is identical.
 
-## 语义风险
+## Semantic Risks
 
-- **C5 未初始化 no-op**：新数组元素默认全 null，映射被静默跳过且不报错。预分配后务必先初始化每个元素
-- **C6 残留**：数组复用时未被映射覆盖的属性保留上轮值，业务状态变化时必须自行清理
-- **C7 嵌套新建**：嵌套引用每轮新建子对象，需要全图零分配时嵌套对象也要自行复用
+- **C5: Silent no-op on uninitialized slots**: Newly allocated array elements default to `null`; mapping is silently skipped with no error. Always initialize each element after preallocation.
+- **C6: Residual values**: When reusing arrays, unmapped fields retain values from prior iterations. Business state changes require manual cleanup.
+- **C7: Nested object recreation**: Nested references are newly instantiated each iteration. For true zero-allocation across the full object graph, nested objects must also be reused manually.
 
-## 与 MapList 的对比
+## Comparison with `MapList`
 
-| 维度 | `MapList` | `MapListInto` |
+| Dimension | `MapList` | `MapListInto` |
 |---|---|---|
-| 目标集合 | 每次新建 | 复用调用方预分配数组 |
-| 元素对象 | 每元素新建实例 | 复用既有元素，仅覆盖映射字段 |
-| 分配（复用场景） | 每元素 1 个新目标对象 | 顶层零分配（嵌套引用每轮新建，C7） |
-| 未映射字段 | 默认值 | 保留上轮残留值（C6） |
-| 源元素为 null 时 | 新列表对应位置为 null | 目标槽位保持原值（C4，不置 null） |
-| 适用场景 | 一次性映射 | 高频批量：分页、流式、UI 绑定缓冲 |
+| Target collection | New `List<T>` created on every call | Reuses caller-preallocated array |
+| Element objects | New instance created per element | Reuses existing elements; only mapped fields overwritten |
+| Allocations (in reuse scenarios) | One new target object per element | Zero top-level allocations (nested references recreated per iteration, C7) |
+| Unmapped fields | Default-initialized | Retain residual values from prior iteration (C6) |
+| When source element is `null` | Corresponding position in new list is `null` | Destination slot retains original value (C4, never set to `null`) |
+| Typical use cases | One-off mapping | High-frequency batch: pagination, streaming, UI binding buffers |
 
-## 配套示例
+## Companion Examples
 
-可运行演示位于 `samples/NCMapper.Samples/`：
+Runnable demos reside in `samples/NCMapper.Samples/`:
 
 ```bash
 cd samples/NCMapper.Samples
-dotnet run --scenario 201   # 基础映射：201-list-map-into / 201-list-map-into-reuse 子场景
-dotnet run --scenario 604   # 性能对比：604-maplist-into（MapList vs MapListInto 吞吐）
+dotnet run --scenario 201   # Basic mapping: sub-scenarios 201-list-map-into / 201-list-map-into-reuse
+dotnet run --scenario 604   # Performance comparison: 604-maplist-into (MapList vs MapListInto throughput)
 ```
 
-核心示例源码（单点同源，`dotnet run --scenario` 可运行验证）：
+Core example source code (single-source-of-truth, runnable via `dotnet run --scenario`):
 
-[!code-csharp[MapListInto 批量就地映射](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListInto)]
+[!code-csharp[MapListInto batch in-place mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListInto)]
 
-复用循环与超量槽位保持（C3）见场景 604 的性能演示（`06-Infrastructure/PerformanceScenarios.cs`，`dotnet run --scenario 604`）；吞吐对比见该文件 `MeasureMapListIntoPerformance` 方法。
+Reuse loop and preservation of excess slots (C3) appear in the performance demo for scenario 604 (`06-Infrastructure/PerformanceScenarios.cs`, `dotnet run --scenario 604`); throughput comparison is implemented in the `MeasureMapListIntoPerformance` method in that file.
 
-## 相关文档
+## Related Documentation
 
-- [映射规则（语义）集合与字典](../../explanation/semantics/mapping-rules.md)：MapList 常规集合映射的引擎语义与集合类型矩阵
-- [性能](../infrastructure/performance.md)：集合场景性能实测数据
+- [Mapping Rules (Semantics) for Collections and Dictionaries](../../explanation/semantics/mapping-rules.md): Engine semantics and collection-type matrix for conventional `MapList` collection mapping.
+- [Performance](../infrastructure/performance.md): Empirical performance measurements for collection scenarios.

@@ -1,91 +1,163 @@
-<!-- 来源：NCMapper 主技术文档 附录 B 常见问题 FAQ -->
-## 附录 B：常见问题（FAQ）
+<!-- Source: NCMapper Main Technical Documentation, Appendix B — Frequently Asked Questions (FAQ) -->
 
-### 开发常见问题
+## Appendix B: Frequently Asked Questions (FAQ)
 
-**Q：标注了 `[MapFrom]` 但源生成器没有生成代码？**
+### Development FAQs
 
-检查以下几点：项目是否引用了 `NCMapper` 包（源生成器已内嵌其中，无需单独安装）；目标类型必须是 class（不支持 struct / record struct）；`[MapFrom]` 必须标注在目标类型（DTO）上而非源类型上；确认 `<NCMapperSourceGenEnabled>` 未被设为 false。IDE 中可尝试 Clean + Rebuild 触发生成器重新执行。
+**Q: I annotated a type with `[MapFrom]`, but the source generator did not produce any code. Why?**
 
-**Q：映射后某属性为 null，如何排查？**
+Check the following:
+- Does your project reference the `NCMapper` NuGet package? (The source generator is embedded in this package; no separate installation is required.)
+- The target type must be a `class` (structs and record structs are not supported).
+- `[MapFrom]` must be applied to the **target type** (e.g., DTO), *not* the source type.
+- Ensure `<NCMapperSourceGenEnabled>` is not explicitly set to `false` in your project file.
+- In your IDE, try **Clean + Rebuild** to force the source generator to re-execute.
 
-开启 Trace 诊断（`Mapper.TraceEnabled = true`），查看该属性的映射方式输出。常见原因：属性名拼写不一致（NCMapper 使用 OrdinalIgnoreCase 匹配，大小写不敏感但拼写必须一致）；源属性类型与目标属性类型不兼容且无隐式转换；属性被 `[MapIgnore]` 标注；嵌套对象的源属性本身为 null（NCMapper 不会创建空对象）。也可使用 `Mapper.Validate()` 在启动时批量检查所有映射对。
+**Q: After mapping, a property is `null`. How do I troubleshoot?**
 
-**Q：NCMAP006 警告"目标属性未映射"如何处理？**
+Enable trace diagnostics (`Mapper.TraceEnabled = true`) and inspect the logged mapping strategy for that property. Common causes include:
+- Mismatched property names (NCMapper uses `OrdinalIgnoreCase` matching — case-insensitive but spelling must match exactly).
+- Incompatible source and target property types with no implicit conversion available.
+- The property is annotated with `[MapIgnore]`.
+- The source property for a nested object is itself `null` (NCMapper does *not* instantiate null nested objects).
 
-该警告的含义是：源类型中存在同名属性，但目标属性的 setter 非 public（`private`/`protected`/`internal`/`init` 或无 setter），生成代码无法赋值。两种处理方式：需要映射就把 setter 改为 `public set`；不需要映射就标注 `[MapIgnore]` 显式忽略。注意与相邻码区分：`NCMAP007` 是"源属性未映射"（源属性找不到对应目标属性），`NCMAP003` 是"标注了 `[MapFrom]` 但没有任何属性可映射"。
+You may also use `Mapper.Validate()` at application startup to batch-validate all registered mappings.
 
-**Q：源生成器路径和运行时路径如何选择？**
+**Q: How do I resolve warning `NCMAP006` ("Target property is unmapped")?**
 
-生产环境推荐源生成器路径：标注 `[MapFrom]` 后编译期生成全部映射代码，零首次延迟、零反射、AOT 友好。运行时路径（表达式树）适用于无法修改目标类型源码（如第三方库类型）、需要动态类型映射、或原型验证阶段。两条路径可共存——有 `[MapFrom]` 标注走源生成器，无标注走运行时。
+This warning means: a property of the same name exists on the source type, but the target property’s setter is not `public` (`private`, `protected`, `internal`, `init`, or missing entirely), so generated code cannot assign to it.
 
-**Q：DeepCopy 该用哪个策略？**
+Two resolution options:
+- If the property *should* be mapped, change its setter to `public set`.
+- If the property *should not* be mapped, explicitly annotate it with `[MapIgnore]`.
 
-默认 `FastDeepCopyProvider` 适合绝大多数场景（三值分类条件分发：Acyclic 零检测快路径 ~401ns；Cyclic/Unknown 转发基类完整检测，任意环长）。如果对象图需要**保持 DAG 共享引用**（同一源实例被多处引用，拷贝后仍共享同一实例），切换为 `ExpressionTreeDeepCopyProvider`（~409ns，含完整循环引用检测 + DAG 共享保持）。如果类型已标注 `[MapFrom]`，源生成器路径自动生效（~179ns，最快）。以上均为 net10.0 Linux 实测口径，不同机器实测数值差异较大。注意：record 类型若属性图存在循环引用或静态不可解析边（object/dynamic/接口/virtual 引用属性），源生成器会编译期自动检测并回退到运行时 Provider（发出 NCMAP012，详见[限制与注意事项](../explanation/limitations.md)），用户无需手工切换。
+Distinguish from related diagnostics:
+- `NCMAP007`: "Source property is unmapped" (a source property has no corresponding target property).
+- `NCMAP003`: "`[MapFrom]` is applied but no properties can be mapped" (no valid property pairs found).
 
-**Q：`Mapper.Map` 和扩展方法 `MapToXxx()` 有什么区别？**
+**Q: When should I use the source generator path vs. the runtime path?**
 
-`Mapper.Map<S,T>(src)` 通过泛型静态缓存查找委托，有少量间接开销。扩展方法 `src.MapToXxxDto()` 由源生成器编译时生成，直接调用 Core 映射方法，零委托开销且 JIT 可内联（`[MethodImpl(AggressiveInlining)]`），是性能最优路径。功能上两者等价，热路径推荐扩展方法。
+- **Source generator path** is recommended for production: mapping logic is fully generated at compile time after applying `[MapFrom]`. It incurs zero first-call latency, zero reflection, and is AOT-friendly.
+- **Runtime path** (expression trees) suits scenarios where you cannot modify the source code of target types (e.g., third-party library types), require dynamic type mapping, or are in early prototyping/validation phases.
 
-**Q：循环引用导致 MapException 怎么办？**
+Both paths coexist seamlessly: types annotated with `[MapFrom]` use the source generator; unannotated types fall back to the runtime engine.
 
-NCMapper 运行时引擎使用 ThreadStatic 递归深度计数器（默认 64 层），超限抛出 `MapException` 而非栈溢出。处理方式：如果对象图确实很深（非循环），调大 `Mapper.MaxRecursionDepth`；如果是真正的循环引用，在 DTO 侧打断循环（不映射反向导航属性），或使用 `[MapIgnore]` 忽略导致循环的属性。源生成器路径编译时生成固定深度代码，不存在此问题。
+**Q: Which deep copy strategy should I choose?**
 
-**Q：`MapList` 和手动 `Select` + `Map` 有什么区别？**
+- Default `FastDeepCopyProvider`: optimal for most cases. Uses a trivalent dispatch:
+  - Acyclic graphs → fast-path with zero cycle detection (~401 ns).
+  - Cyclic/Unknown graphs → delegates to base-class full-cycle detection (supports arbitrary cycle lengths).
+- Use `ExpressionTreeDeepCopyProvider` (~409 ns) if your object graph must **preserve DAG shared references** (i.e., multiple references to the same source instance must map to the same destination instance).
+- If the type is annotated with `[MapFrom]`, the source generator path activates automatically (~179 ns — fastest option).
 
-`Mapper.MapList<S,T>(list)` 内部使用内联 for 循环逐元素调用 Core 映射，无逐元素委托查找开销，且对 null 集合返回 null（而非空集合）。手动 `list.Select(x => Mapper.Map<S,T>(x)).ToList()` 每个元素都经过泛型缓存查找。性能敏感场景推荐 `MapList`；需要 LINQ 链式操作（Where、OrderBy）时可用扩展方法 `src.MapToXxxDtoList()`。
+All timings above were measured on `net10.0` under Linux. Actual values vary significantly across hardware and OS.
 
-### 对比与选型
+⚠️ Note: For `record` types, if the property graph contains cyclic references or statically unresolvable edges (e.g., `object`, `dynamic`, interface-typed, or `virtual` properties), the source generator detects this at compile time and automatically falls back to the runtime provider (emitting diagnostic `NCMAP012`; see [Limitations & Considerations](../explanation/limitations.md)). Manual switching is unnecessary.
 
-**Q：NCMapper 与 AutoMapper 的核心差异？**
+**Q: What is the difference between `Mapper.Map<TSrc, TTarget>()` and extension methods like `MapToXxx()`?**
 
-AutoMapper 是纯运行时反射 + 表达式树方案，配置集中在 Profile 类中，首次映射有编译延迟。NCMapper 采用双引擎架构：源生成器在编译期生成全部映射代码（零反射、零首次延迟、AOT 友好），运行时表达式树作为兜底。NCMapper 使用属性标注（`[MapFrom]`）替代 Profile 配置，映射关系与类型定义共存，IDE 可导航、重构友好。此外 NCMapper 内置深拷贝体系、ORM Projection、多源 Compose、映射验证等 AutoMapper 需要额外配置或第三方库才能实现的功能。
+- `Mapper.Map<TSrc, TTarget>(src)` performs a generic static cache lookup — minimal but non-zero indirection overhead.
+- Extension methods like `src.MapToXxxDto()` are generated *at compile time* by the source generator. They call the core mapping method directly, with zero delegate overhead and JIT inline optimization (`[MethodImpl(AggressiveInlining)]`). This is the highest-performance path.
 
-**Q：NCMapper 与 Mapperly 的核心差异？**
+Functionally, both are equivalent. For hot paths, prefer extension methods.
 
-两者都使用 Roslyn 源生成器在编译期生成映射代码，设计理念相近。主要差异：NCMapper 额外提供完整的运行时引擎（表达式树），未标注的类型也能在运行时自动映射，无需为每个类型对都添加标注；NCMapper 内置深拷贝（三策略可替换）、多源 Compose、ORM Projection（FreeSQL / EF Core / Dapper）、映射验证、Trace 诊断等开箱即用功能；NCMapper 生态提供独立的 AutoMapper 自动迁移工具（NCMapper.Migrate 伴随项目）。Mapperly 在纯源生成器场景下更轻量，适合只需要编译期映射、不需要运行时动态能力的场景。
+**Q: How do I handle `MapException` caused by circular references?**
 
-**Q：什么场景适合用 NCMapper？**
+The NCMapper runtime engine uses a `ThreadStatic` recursion depth counter (default limit: 64 levels). Exceeding this throws `MapException` instead of causing a stack overflow.
 
-NCMapper 适合以下场景：需要极致映射性能（源生成器路径接近手写代码）；项目同时需要编译期安全和运行时灵活性（双引擎）；需要深拷贝、ORM 投影、多源合成等高级功能；从 AutoMapper 迁移（生态内提供独立自动迁移工具 NCMapper.Migrate）；AOT / NativeAOT 部署（源生成器路径完全兼容）。如果只需要简单的编译期映射且不需要运行时回退，Mapperly 也是合理选择。
+Solutions:
+- If your object graph is genuinely deep (not cyclic), increase `Mapper.MaxRecursionDepth`.
+- If it's a true circular reference, break the cycle on the DTO side (e.g., omit reverse navigation properties), or annotate the problematic property with `[MapIgnore]`.
 
-**Q：性能数据在哪里查看？**
+The source generator path emits fixed-depth code at compile time and has *no* recursion depth limitation.
 
-本文档的性能基准数据表（映射三路径 + 深拷贝三策略，含跨框架对比）详见独立报告。核心结论（2026-10-07 Linux 全量跑批，Intel Xeon Silver 4314 / Ubuntu 24.04.5，net10.0）：扩展方法路径 ~7~33 ns（视场景复杂度），接近手写赋值；深拷贝源生成器路径 ~179 ns，是最快的自动 DeepCopy 方案。完整数据（13 映射场景 × 3 框架 + 深拷贝三策略）请参阅项目 `benchmarks/` 目录与 `docs/` 下的性能测试报告；性能数值随测试机 CPU/OS 差异较大，以报告标注环境为准。
+**Q: What is the difference between `MapList<TSrc, TTarget>()` and manual `Select(x => Mapper.Map<TSrc, TTarget>(x)).ToList()`?**
 
-### 竞品功能替代方案
+- `Mapper.MapList<TSrc, TTarget>(list)` internally uses an inlined `for` loop, calling the core mapper per element — avoiding per-element generic cache lookups. It also returns `null` for `null` input collections (rather than an empty list).
+- `list.Select(x => Mapper.Map<TSrc, TTarget>(x)).ToList()` performs a generic cache lookup for *every* element.
 
-以下为 AutoMapper / Mapperly / Mapster 的常用能力与 NCMapper 的对应做法：多数已有专用 API 或全局配置（已在条目内点名），少数通过现有机制实现等价效果。
+For performance-sensitive scenarios, prefer `MapList`. For LINQ chaining (e.g., `Where`, `OrderBy`), use the generated extension method `src.MapToXxxDtoList()`.
 
-**Q：如何实现条件映射（AutoMapper 的 `.Condition()`、Mapster 的 `.When()`）？**
+### Comparison & Selection Guidance
 
-NCMapper 有专用 API——`MapWhen` 条件守卫（谓词为真才执行该属性的映射赋值；条件假则跳过赋值：新建路径保持初始化器值、更新路径保留既有值）：
+**Q: What are the core differences between NCMapper and AutoMapper?**
+
+- **AutoMapper**: Pure runtime solution based on reflection + expression trees. Configuration lives in `Profile` classes. First mapping incurs compilation delay.
+- **NCMapper**: Dual-engine architecture:
+  - **Source generator**: Generates all mapping code at compile time — zero reflection, zero first-call latency, AOT-compatible.
+  - **Runtime engine**: Expression-tree-based fallback for unannotated types.
+- Mapping configuration uses attribute-based declaration (`[MapFrom]`) instead of centralized `Profile`s — mapping logic lives alongside type definitions, enabling IDE navigation and safe refactoring.
+- NCMapper includes built-in features that require extra setup or third-party libraries in AutoMapper: deep copying, ORM projections (FreeSQL / EF Core / Dapper), multi-source composition, and mapping validation.
+
+**Q: What are the core differences between NCMapper and Mapperly?**
+
+Both leverage Roslyn source generators for compile-time mapping code generation and share similar design philosophies.
+
+Key distinctions:
+- NCMapper provides a **full runtime engine** (expression trees) as a fallback — unannotated types still map automatically at runtime, eliminating the need to annotate every type pair.
+- NCMapper ships with built-in, pluggable features: deep copy (three swappable strategies), multi-source composition, ORM projection (FreeSQL / EF Core / Dapper), mapping validation, and trace diagnostics.
+- NCMapper’s ecosystem includes a dedicated, standalone **AutoMapper migration tool** (`NCMapper.Migrate`).
+- Mapperly is lighter-weight for pure compile-time-only scenarios where runtime flexibility is unnecessary.
+
+**Q: When should I choose NCMapper?**
+
+NCMapper is ideal when:
+- You require **maximum mapping performance**, approaching hand-written code (source generator path).
+- Your project needs both **compile-time safety** *and* **runtime flexibility** (dual-engine design).
+- You need advanced capabilities like deep copying, ORM projections, or multi-source composition.
+- You’re migrating from AutoMapper (NCMapper provides `NCMapper.Migrate`).
+- You deploy using **AOT / NativeAOT** (source generator path is fully compatible).
+
+If you only need simple compile-time mapping and *never* require runtime fallback, Mapperly remains a reasonable alternative.
+
+**Q: Where can I find performance benchmarks?**
+
+Performance benchmark data (comparing three mapping paths + three deep-copy strategies, including cross-framework comparisons) is published in a standalone report.
+
+Key results (as of 2026-10-07, full batch run on Linux: Intel Xeon Silver 4314 / Ubuntu 24.04.5, `net10.0`):
+- Extension-method path: ~7–33 ns (varies by scenario complexity), nearly identical to handwritten assignment.
+- Deep-copy source-generator path: ~179 ns — the fastest automatic deep-copy solution available.
+
+Full dataset (13 mapping scenarios × 3 frameworks + 3 deep-copy strategies) is available in the repository’s `benchmarks/` directory and `docs/` performance reports. Performance numbers vary significantly across CPU/OS configurations — always refer to the environment specified in the report.
+
+### Competitor Feature Equivalents
+
+Below are common capabilities from AutoMapper / Mapperly / Mapster and their NCMapper equivalents. Most have dedicated APIs or global configurations (explicitly named in each item); others achieve equivalent behavior via existing mechanisms.
+
+**Q: How do I implement conditional mapping (AutoMapper’s `.Condition()`, Mapster’s `.When()`)?**
+
+NCMapper provides the dedicated `MapWhen` guard API: the property is mapped *only* if the predicate evaluates to `true`; otherwise, assignment is skipped (new instances retain default initializers; updates preserve existing values):
 
 ```csharp
 [MapFrom(typeof(User))]
 public class UserDto
 {
-    [MapWhen(nameof(IsAgeValid))]   // 谓词为真才映射该属性
+    [MapWhen(nameof(IsAgeValid))]   // Maps only if predicate returns true
     public int Age { get; set; }
 
-    // T1 字段值谓词：单参类型 == 源字段类型；谓词声明在被标注属性的声明类型上
+    // Field-value predicate: single parameter type == source field type;
+    // declared on the same type as the annotated property
     public static bool IsAgeValid(int fieldValue) => fieldValue > 0;
 }
 ```
 
-Fluent 通道等价终端为 Member 三段式：在 `.Member(d => d.Age)` 锚定字段后接 `MapWhen` 守卫——字段值谓词写 `.MapWhen(predicate)`（入参 == 源字段值）；整源谓词写 `.MapWhen<User>(condition)`（须显式类型参；谓词单参类型 == 源实体类型时按"整源"判，谓词读整个源对象）。谓词支持命名方法组与无捕获内联 lambda 两形态。完整语义（形态与诊断）见 [Fluent 四终端](fluent/terminals.md) 与 [特性系统](../reference/features.md) §5.8；可运行演示 `dotnet run --scenario 105`。
+Fluent API equivalent (terminal form): anchor on the field via `.Member(d => d.Age)`, then apply `MapWhen`:
+- For **field-value predicates**, use `.MapWhen(predicate)` (parameter type matches the *source field value*).
+- For **entire-source predicates**, use `.MapWhen<User>(condition)` (explicit type argument required; interpreted as “entire source” if the predicate’s parameter type matches the source entity type).
 
-条件命中后需要做更复杂的处理时，仍可用 `[Convert]` 在转换方法内判断，或用 Action 回调：`Mapper.Map<User, UserDto>(user, (s, t) => { if (s.Age <= 0) t.Age = 0; })`。
+Predicates support both named method groups and capture-free inline lambdas. Full semantics (syntax forms and diagnostics) are documented in [Fluent Terminals](fluent/terminals.md) and [Feature System](../reference/features.md) §5.8. Try it live: `dotnet run --scenario 105`.
 
-**Q：如何实现空值替换（AutoMapper 的 `.NullSubstitute()`）？**
+For more complex logic upon condition match, use `[Convert]` inside the conversion method, or an action callback: `Mapper.Map<User, UserDto>(user, (s, t) => { if (s.Age <= 0) t.Age = 0; });`
 
-使用 `[Convert]`，在静态转换方法中做空值兜底：
+**Q: How do I implement null substitution (AutoMapper’s `.NullSubstitute()`)?**
+
+Use `[Convert]` with a static conversion method that handles null fallback:
 
 ```csharp
 public static class NicknameConverter
 {
     public static string Convert(string? fieldValue)
-        => fieldValue ?? "匿名用户";
+        => fieldValue ?? "Anonymous User";
 }
 
 [MapFrom(typeof(User))]
@@ -97,13 +169,15 @@ public class UserDto
 }
 ```
 
-`[Convert]` 引用方法的 `fieldValue` 参数即为匹配到的源字段值（源属性为 null 时传 null），直接在方法内 `??` 即可。
+The `fieldValue` parameter passed to the `[Convert]` method is the raw source field value (including `null`), so `??` works directly.
 
-**Q：如何实现自定义对象映射方法（Mapperly 的 partial 用户方法）？**
+**Q: How do I implement custom object mapping methods (Mapperly’s `partial` user methods)?**
 
-Mapperly 允许用户手写一个类型对的映射方法，生成器在所有嵌套引用处自动调用。NCMapper 的等价方式有两种：
+Mapperly allows writing a user-defined mapping method for a type pair, which the generator calls automatically wherever that pair appears in nested mappings.
 
-方式一：`[Convert]` — 转换方法内完整构建目标对象：
+NCMapper offers two equivalent approaches:
+
+**Approach 1: `[Convert]` — full object construction inside the converter**
 
 ```csharp
 public static class CustomerConverter
@@ -128,7 +202,7 @@ public class OrderDto
 }
 ```
 
-方式二：`[MapIgnore]` + 管道 PostMap — 跳过自动映射后自行调用：
+**Approach 2: `[MapIgnore]` + PostMap pipeline — skip auto-mapping and handle manually**
 
 ```csharp
 [MapFrom(typeof(Order))]
@@ -140,22 +214,24 @@ public class OrderDto
     public CustomerDto? Customer { get; set; }
 }
 
-// 启动时注册管道
+// Register pipeline at startup
 Mapper.Pipeline.AddPostMap<Order, OrderDto>((src, dst) =>
 {
     dst.Customer = MyCustomCustomerMap(src.Customer);
 });
 ```
 
-两者的差异：Mapperly 的 partial 方法写一次即全局生效（所有映射对遇到 `Customer → CustomerDto` 自动调用）；NCMapper 需在每个引用该类型对的属性上标注 `[Convert]`。如果同一类型对在多个 DTO 中被引用，可将转换方法类复用（标注多处但转换方法只写一个）。
+**Key difference**:  
+Mapperly’s `partial` method applies globally — once defined, it’s used automatically for *every* occurrence of `Customer → CustomerDto`.  
+In NCMapper, `[Convert]` must be applied *per property* where the mapping is needed. However, the same converter class/method can be reused across multiple DTOs.
 
-**Q：如何实现继承/多态映射（AutoMapper 的 `.Include<Base, Derived>()`）？**
+**Q: How do I implement inheritance/multi-type mapping (AutoMapper’s `.Include<Base, Derived>()`)?**
 
-NCMapper 有专用 API——`MapSubclass` 多态子类型分派：基类映射运行时按源实例**实际类型**路由到对应子类映射体（isinst 分派链，最派生优先、未命中回落基类体）：
+NCMapper provides the dedicated `MapSubclass` API for polymorphic subtype dispatch: at runtime, base-class mapping routes to the appropriate derived-type mapping body based on the **actual runtime type** of the source instance (using `isinst`-based dispatch chain — most-derived-first, falling back to base if unmatched):
 
 ```csharp
 [MapFrom(typeof(Animal))]
-[MapSubclass(typeof(Dog), typeof(DogDto))]    // 每对子类型登记一个（AllowMultiple）
+[MapSubclass(typeof(Dog), typeof(DogDto))]    // Register one per subtype pair (AllowMultiple)
 [MapSubclass(typeof(Cat), typeof(CatDto))]
 public class AnimalDto { public string Name { get; set; } = ""; }
 
@@ -163,23 +239,29 @@ public class DogDto : AnimalDto { public string Breed { get; set; } = ""; }
 public class CatDto : AnimalDto { public bool Indoor { get; set; } }
 ```
 
-Fluent 通道等价终端 `.MapSubclass<TSrcDerived, TTargetDerived>()`（对级登记，`cfg.For` 即锚定）。特性侧须用 `[MapFrom]` 锚定基类映射对（缺锚定报 `NCMAP_F49`）；分派覆盖 `Map` / `_Update` / `MapList` / `MapListInto` 四族，反向方向同样支持。完整语义（诊断 F46~F50）见 [特性系统](../reference/features.md) §5.10 与 [declarative/advanced](declarative/advanced.md)；可运行演示 `dotnet run --scenario 107`。
+Fluent API equivalent terminal: `.MapSubclass<TSrcDerived, TTargetDerived>()` (type-pair registration; `cfg.For<...>` anchors the base mapping).  
+Attribute-side requires `[MapFrom]` on the base mapping pair (missing anchor triggers `NCMAP_F49`). Dispatch covers all four families: `Map`, `_Update`, `MapList`, and `MapListInto`, including reverse-direction mappings.
 
-仅当子类型集合编译期不可枚举（如插件式动态加载）时，才需要在业务层手动分发（`switch` 到各子类映射）。
+Full semantics (diagnostics F46–F50) are in [Feature System](../reference/features.md) §5.10 and [Declarative Advanced](declarative/advanced.md). Try it live: `dotnet run --scenario 107`.
 
-**Q：如何实现命名约定/前缀后缀识别（AutoMapper 的 `RecognizePrefixes()`）？**
+Only when the set of subtypes is *not enumerable at compile time* (e.g., plugin-based dynamic loading) should you manually dispatch in business logic (e.g., `switch` over concrete types).
 
-NCMapper 已提供全局配置（程序集级 `[assembly: MapDefaults]`），覆盖这两类需求：
+**Q: How do I configure naming conventions/prefix-suffix stripping (AutoMapper’s `RecognizePrefixes()`)?**
+
+NCMapper provides assembly-level global configuration via `[assembly: MapDefaults]`:
 
 ```csharp
 [assembly: MapDefaults(
-    Prefixes  = new[] { "m_" },                    // 源属性名前缀剥离：m_CustomerName → CustomerName
-    Postfixes = new[] { "Entity" },                // 源属性名后缀剥离：CustomerNameEntity → CustomerName
-    NamingStrategy = NamingStrategy.SnakeCase)]    // 命名风格归一：user_name ↔ UserName
+    Prefixes  = new[] { "m_" },                    // Strip prefix from source prop names: m_CustomerName → CustomerName
+    Postfixes = new[] { "Entity" },                // Strip postfix from source prop names: CustomerNameEntity → CustomerName
+    NamingStrategy = NamingStrategy.SnakeCase)]    // Normalize naming style: user_name ↔ UserName
 ```
 
-- `Prefixes` / `Postfixes`：源属性名剥离清单（**仅源侧**生效；各 ≤8 项，超限该清单降级"未设置"并报 `NCMAP020`）；剥离后生成的候选名按 `NamingStrategy` 归一化，再参与同名匹配与自动扁平化。
-- `NamingStrategy`：`Default`（忽略大小写，默认）/ `CaseSensitive` / `SnakeCase`（`user_name` ↔ `UserName`）/ `UpperSnakeCase`（`USER_NAME` ↔ `UserName`）。
+- `Prefixes` / `Postfixes`: lists of prefixes/postfixes to strip from **source property names only** (≤8 items each; exceeding triggers `NCMAP020` and degrades the list to "unconfigured").
+- Stripped names are normalized per `NamingStrategy`, then used for exact-name matching and automatic flattening.
 
-个别特例仍可用 `[MapProperty]` 逐属性显式指定做精确控制。候选名生成 → 归一化 → 查表匹配 → 忽略判定的完整口径见 [全局映射配置](infrastructure/global-config.md)。
+- `NamingStrategy`: Options include `Default` (case-insensitive, default), `CaseSensitive`, `SnakeCase` (`user_name` ↔ `UserName`), and `UpperSnakeCase` (`USER_NAME` ↔ `UserName`).
 
+For exceptional cases, use `[MapProperty]` per-property for precise control.
+
+The complete flow — candidate name generation → normalization → lookup matching → ignore evaluation — is detailed in [Global Mapping Configuration](infrastructure/global-config.md).

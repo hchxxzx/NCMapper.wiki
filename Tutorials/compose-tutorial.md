@@ -1,221 +1,214 @@
----
-wiki-id: tutorials/compose-tutorial
-涉及诊断码:
-库版本: v1.0.0+
-更新时间: 2026-08-21
----
+# Multi-Source Composition (Compose) Scenario Walkthrough
 
-# 多源合成（Compose）场景演练
+## Overview
 
-## 概述
+This tutorial addresses a concrete business problem: data required for a list page is scattered across multiple entities—how do you compose them into a single DTO in one operation? You’ll implement dual-source, triple-source, and batch composition in an order-related scenario, then verify the results.
 
-本教程解决一个具体业务问题：列表页要展示的数据分散在多个实体中，如何一次合成一个 DTO。你会在一个订单场景中完成双源合成、三源合成与批量合成，并验证结果。
-
-示例来自 `samples/NCMapper.Samples` 的 02 场景，可运行验证。合成能力的 API 详解见 [Compose 多源合成](../how-to/compose/compose.md)，本教程侧重业务场景的完整决策过程。
+The examples are drawn from scenario 02 in `samples/NCMapper.Samples` and are executable for validation. For a detailed API reference on composition capabilities, see [Multi-Source Composition (Compose)](../how-to/compose/compose.md). This tutorial focuses on the complete decision-making process within real-world business scenarios.
 
 ---
 
-## 1. 场景：订单列表页的数据从哪来
+## 1. Scenario: Where Does Data for the Order List Page Come From?
 
-订单列表页需要同时展示三类信息：
+The order list page must display three categories of information simultaneously:
 
-| 数据 | 来源 | 说明 |
-|------|------|------|
-| 订单号、金额、状态 | `OrderEntity` | 主源，每行一条 |
-| 客户姓名、等级、电话 | `CustomerEntity` | 副源，按客户关联 |
-| 商品信息 | `ProductEntity` | 第三源，报表场景 |
+| Data | Source | Description |
+|------|--------|-------------|
+| Order number, amount, status | `OrderEntity` | Primary source — one record per row |
+| Customer name, tier, phone | `CustomerEntity` | Secondary source — associated by customer ID |
+| Product information | `ProductEntity` | Tertiary source — used in reporting contexts |
 
-两种做法：
+Two common approaches exist:
 
-- **先查订单，再逐条查客户**：N+1 次查询，列表页性能差
-- **组装一个聚合 DTO**：一次查询合成，页面直接绑定
+- **Query orders first, then fetch customers individually**: Results in N+1 queries — poor performance for list pages  
+- **Assemble an aggregated DTO**: One query to compose all required data — direct binding to the UI  
 
-`Mapper.Compose` 是第二种做法的实现：从多个源对象合成一个目标 DTO，副源字段用 `[MapProperty]` 显式声明来源。
+`Mapper.Compose` implements the second approach: synthesizing a target DTO from multiple source objects. Secondary-source fields are explicitly declared using `[MapProperty]`.
 
-对比两种方案的取舍：
+Comparison of trade-offs between the two approaches:
 
-| 维度 | 逐条查询 + 内存拼接 | Compose 合成 |
-|------|--------------------|-------------|
-| 查询次数 | N+1（订单 1 次 + 每条订单 1 次客户） | 1 次（或按数据获取方式而定） |
-| 映射配置 | 手工拼接代码，分散在各页面 | DTO 内声明，一处定义多处复用 |
-| 可维护性 | 字段增删要改拼接代码 | 改 DTO 声明即可 |
-| 适合场景 | 数据源无法一次性获取 | 数据已齐备，组装视图模型 |
+| Dimension | Individual Queries + In-Memory Join | Compose-Based Synthesis |
+|-----------|-------------------------------------|--------------------------|
+| Number of queries | N+1 (1 for orders + 1 per order for customer) | 1 (or determined by underlying data-fetching strategy) |
+| Mapping configuration | Handwritten glue code, scattered across pages | Declared inside the DTO — defined once, reused everywhere |
+| Maintainability | Adding/removing fields requires modifying join logic | Update only the DTO declaration |
+| Suitable scenarios | When sources cannot be fetched together (e.g., cross-service calls) | When all data is already available and only view-model assembly remains |
 
-Compose 适合"数据已就绪、需要组装展示模型"的场景；数据本身分布在不同存储（跨服务、跨库）时仍应分层获取后再合成。
-
----
-
-## 2. 定义合成 DTO
-
-定义一个 `OrderDetailDto`，标注 `[MapFrom(typeof(OrderEntity))]` 声明主源，副源字段（客户信息）用 `[MapProperty(typeof(CustomerEntity), ...)]` 声明来源：
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto)]
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义 · OrderId](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_OrderId)]
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义 · OrderNumber](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_OrderNumber)]
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义 · TotalAmount](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_TotalAmount)]
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义 · StatusText](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_StatusText)]
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义 · CustomerName](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerName)]
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义 · CustomerLevel](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerLevel)]
-
-[!code-csharp[OrderDetailDto 合成 DTO 定义 · CustomerPhone](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerPhone)]
-
-要点：
-
-- **主源**由 `[MapFrom]` 声明，主源属性按名称约定自动匹配；异名时用 `[MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderId))]` 声明（见 `OrderId`、`OrderNumber`）
-- **副源**字段一律用 `[MapProperty(typeof(副源类型), nameof(副源属性))]` 声明，合成时按声明从对应源取值
-- 枚举到文本的转换（`StatusText`、`CustomerLevel`）声明方式与普通属性一致，映射器按类型转换路径处理
-
-`[MapProperty]` 的第一个泛型参数指明字段来源类型，这是合成 DTO 的核心契约：属性与数据源一一对应，编译期即确定。
-
-本场景涉及的源实体字段：
-
-| 源实体 | 字段 | DTO 目标属性 |
-|--------|------|-------------|
-| `OrderEntity`（主源） | `OrderId` / `OrderNo` / `Amount` / `Status` | `OrderId` / `OrderNumber` / `TotalAmount` / `StatusText` |
-| `CustomerEntity`（副源） | `Name` / `Level` / `Phone` | `CustomerName` / `CustomerLevel` / `CustomerPhone` |
-
-主源属性即使名称不同（`OrderId` → `OrderId`）也需显式声明；副源属性全部显式声明来源类型。
+Compose is ideal for scenarios where *data is already ready* and only needs to be assembled into a presentation model. When data resides across disparate storage systems (e.g., microservices or separate databases), it should still be retrieved in layers before composition.
 
 ---
 
-## 3. 双源合成：订单 + 客户
+## 2. Defining the Composition DTO
 
-调用 `Mapper.Compose<TTarget>(source1, source2)` 合成：
+Define an `OrderDetailDto`, annotated with `[MapFrom(typeof(OrderEntity))]` to declare the primary source. Secondary-source fields (e.g., customer info) are declared using `[MapProperty(typeof(CustomerEntity), ...)]`:
 
-[!code-csharp[双源合成](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+[!code-csharp[OrderDetailDto Composition DTO Definition](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto)]
 
-[!code-csharp[双源合成 · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+[!code-csharp[OrderDetailDto Composition DTO Definition · OrderId](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_OrderId)]
 
-[!code-csharp[双源合成 · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+[!code-csharp[OrderDetailDto Composition DTO Definition · OrderNumber](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_OrderNumber)]
 
-合成结果：`OrderId` / `OrderNumber` / `TotalAmount` 来自 `order`，`CustomerName` / `CustomerLevel` / `CustomerPhone` 来自 `customer`。
+[!code-csharp[OrderDetailDto Composition DTO Definition · TotalAmount](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_TotalAmount)]
 
-与单源映射的区别：`Compose` 的参数数量对应 `[MapFrom]` + 副源声明，`[MapFrom]` 指定的类型是主源，后续参数按 `[MapProperty]` 声明的来源类型对号入座。
+[!code-csharp[OrderDetailDto Composition DTO Definition · StatusText](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_StatusText)]
 
-| 维度 | 单源映射（`Mapper.Map`） | 合成（`Mapper.Compose`） |
-|------|------------------------|------------------------|
-| 源数量 | 1 | 2-3 |
-| 主源声明 | `[MapFrom]` | `[MapFrom]`（按类型定位，位置不限） |
-| 副源字段 | 不适用 | 必须 `[MapProperty]` 显式声明 |
-| 反向扩展 | 写回全部字段 | 只写回主源字段 |
-| 典型场景 | 实体 ↔ DTO 单向/双向 | 多表聚合视图模型 |
+[!code-csharp[OrderDetailDto Composition DTO Definition · CustomerName](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerName)]
 
----
+[!code-csharp[OrderDetailDto Composition DTO Definition · CustomerLevel](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerLevel)]
 
-## 4. 三源合成：订单 + 客户 + 商品
+[!code-csharp[OrderDetailDto Composition DTO Definition · CustomerPhone](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerPhone)]
 
-报表场景需要第三源，直接加参数：
+Key points:
 
-[!code-csharp[三源合成](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+- The **primary source** is declared via `[MapFrom]`. Properties from this source are matched automatically by name. For non-matching names, use `[MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderId))]` (see `OrderId`, `OrderNumber`).  
+- All **secondary-source** fields must be explicitly declared using `[MapProperty(typeof(SecondarySourceType), nameof(SecondarySourceType.PropertyName))]`. At runtime, values are pulled from the corresponding source object as specified.  
+- Enum-to-string conversions (`StatusText`, `CustomerLevel`) are declared identically to regular properties; the mapper handles type conversion along registered paths.
 
-[!code-csharp[三源合成 · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+The first generic argument of `[MapProperty]` specifies the field’s source type — this is the core contract of composition DTOs: each property maps unambiguously to exactly one data source, resolved at compile time.
 
-[!code-csharp[三源合成 · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+Source entity fields involved in this scenario:
 
-`Compose<T>` 支持任意数量源（本文演示至三源）。主源按 `[MapFrom]` 声明的类型定位（**位置不限，不必在第一个参数**）；其余参数顺序与类型需与 DTO 中 `[MapProperty]` 声明的来源类型对应，运行时按类型对号入座。
+| Source Entity | Field | Target DTO Property |
+|---------------|-------|------------------------|
+| `OrderEntity` (primary) | `OrderId`, `OrderNo`, `Amount`, `Status` | `OrderId`, `OrderNumber`, `TotalAmount`, `StatusText` |
+| `CustomerEntity` (secondary) | `Name`, `Level`, `Phone` | `CustomerName`, `CustomerLevel`, `CustomerPhone` |
 
----
-
-## 5. 批量合成：订单列表
-
-列表页不是单条数据，而是整页。用 `ComposeList` 批量合成：
-
-[!code-csharp[批量合成列表](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
-
-`ComposeList` 接收"源对象数组的数组"：外层数组的每个元素对应一个 DTO，内层数组是该 DTO 的全部源对象（主源 + 副源）。源列表长度必须一致，否则映射错位（见常见坑 3）。
-
-批量合成适合两类输入：
-
-- **已分组的数据**：订单与客户各查一批，按索引一一对应
-- **查询结果直接配对**：主查询与关联查询按同一顺序返回
-
-注意事项：
-
-- 每组源对象的**顺序必须一致**：第一组是 (订单1, 客户1)，第二组是 (订单2, 客户2)，不能混排
-- `ComposeList` 逐组调用同一份合成配置，与 `Compose` 单条结果一致
-- 数据量大时分批合成（如按页），避免一次性构造超大数组
+Even when primary-source property names match (e.g., `OrderId` → `OrderId`), explicit `[MapProperty]` declarations are required. All secondary-source properties must declare their source types explicitly.
 
 ---
 
-## 6. 合成后处理
+## 3. Dual-Source Composition: Order + Customer
 
-合成结果需要统一加工（如加前缀、格式化），用内联 Action 回调：
+Call `Mapper.Compose<TTarget>(source1, source2)` to compose:
 
-[!code-csharp[合成后处理](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L60)]
+[!code-csharp[Dual-Source Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
 
-回调在合成完成后执行，参数为合成出的 DTO。适合页面展示层的前置加工，避免污染映射配置。
+[!code-csharp[Dual-Source Composition · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+
+[!code-csharp[Dual-Source Composition · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+
+Result: `OrderId`, `OrderNumber`, and `TotalAmount` come from `order`; `CustomerName`, `CustomerLevel`, and `CustomerPhone` come from `customer`.
+
+Difference from single-source mapping: The number of arguments passed to `Compose` corresponds to the count of `[MapFrom]` + secondary-source declarations. The type specified in `[MapFrom]` identifies the primary source; subsequent arguments are matched against `[MapProperty]`-declared source types in order.
+
+| Dimension | Single-Source Mapping (`Mapper.Map`) | Composition (`Mapper.Compose`) |
+|-----------|--------------------------------------|----------------------------------|
+| Number of sources | 1 | 2–3 |
+| Primary source declaration | `[MapFrom]` | `[MapFrom]` (type-based lookup — position independent) |
+| Secondary-source fields | Not applicable | Must be explicitly declared via `[MapProperty]` |
+| Reverse extension | Writes back all fields | Writes back only primary-source fields |
+| Typical use case | Entity ↔ DTO (unidirectional/bidirectional) | Aggregated view models from multiple tables |
 
 ---
 
-## 7. 反向直调（DTO → 主源实体）
+## 4. Triple-Source Composition: Order + Customer + Product
 
-声明跨表子源字段的 DTO 同样生成反向扩展，只写回主源字段：
+Reporting scenarios often require a third source — simply add another parameter:
 
-[!code-csharp[Compose 反向直调](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L83)]
+[!code-csharp[Triple-Source Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
 
-反向扩展指向 `[MapFrom]` 主源实体（`MapToOrderEntity`），副源字段（客户信息）不参与写回——子源字段的数据源（子源对象）不在 DTO 上留存引用，反向只覆盖主源字段。需要保留副源数据时，在业务层单独更新对应实体。
+[!code-csharp[Triple-Source Composition · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+
+[!code-csharp[Triple-Source Composition · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+
+`Compose<T>` supports any number of sources (this guide demonstrates up to three). The primary source is located by matching the type declared in `[MapFrom]` (**position-independent — need not be the first argument**); remaining arguments must match the types declared in `[MapProperty]` attributes in order — resolution occurs at runtime by type.
 
 ---
 
-## 组合用法：投影取主表 + Compose 组装
+## 5. Batch Composition: Order List
 
-列表页数据量大时，可以组合两种能力：先用 ORM 投影（`AsDto`）在 SQL 侧取主表 DTO 列表，再分批 `Compose` 组装副源信息。主表字段走投影、副源字段走合成，各取所长（投影见 [ORM 投影场景演练](./orm-projection-tutorial.md)）。
+A list page contains many items—not just one. Use `ComposeList` for bulk composition:
 
-组合要点：
+[!code-csharp[Batch Composition for Lists](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
 
-- 主表 DTO 与 Compose DTO 可以是同一类型：投影负责主源字段，副源字段留待合成补充
-- 副源按主表外键批量查询一次，避免逐条查询
-- 分批处理时每组源对象保持顺序一致
+`ComposeList` accepts a *jagged array of source objects*: the outer array represents one DTO per element; the inner array holds all source objects (primary + secondary) needed to compose that DTO. All inner arrays must have identical lengths — otherwise, misalignment occurs (see Common Pitfalls #3).
 
-## 运行验证
+Batch composition suits two input patterns:
+
+- **Pre-grouped data**: Orders and customers queried separately, then paired by index  
+- **Directly correlated query results**: Main query and joins return rows in identical order  
+
+Important notes:
+
+- The **order of source objects per group must be consistent**: Group 1 = `(order1, customer1)`, Group 2 = `(order2, customer2)` — no interleaving  
+- `ComposeList` applies the same composition configuration to each group — behavior matches `Compose` for individual items  
+- For large datasets, process in batches (e.g., per page) to avoid constructing oversized arrays  
+
+---
+
+## 6. Post-Composition Processing
+
+When composition results require uniform post-processing (e.g., prefixing, formatting), use an inline `Action` callback:
+
+[!code-csharp[Post-Composition Processing](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L60)]
+
+The callback executes after composition completes, receiving the composed DTO as its argument. Ideal for pre-rendering transformations in the presentation layer — avoids polluting mapping configurations.
+
+---
+
+## 7. Reverse Direct Mapping (DTO → Primary Entity)
+
+DTOs declaring cross-table secondary-source fields also generate reverse extensions — but only primary-source fields are written back:
+
+[!code-csharp[Compose Reverse Direct Mapping](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L83)]
+
+The reverse extension targets the primary entity declared in `[MapFrom]` (`MapToOrderEntity`). Secondary-source fields (e.g., customer info) are excluded from write-back — because secondary-source objects are not retained as references on the DTO, reverse mapping affects only the primary source. To persist changes to secondary sources, update those entities explicitly in the business layer.
+
+---
+
+## Combined Usage: Projection for Primary Table + Compose for Assembly
+
+For high-volume list pages, combine both capabilities: First use ORM projection (`AsDto`) to fetch the primary-table DTO list directly in SQL, then batch-compose secondary-source data. Primary fields come from projection; secondary fields come from composition — leveraging strengths of both (see [ORM Projection Scenario Walkthrough](./orm-projection-tutorial.md)).
+
+Key integration points:
+
+- The primary-table DTO and the Compose DTO can be the same type: Projection populates primary-source fields; secondary-source fields are filled later via composition  
+- Fetch secondary sources in bulk using primary-table foreign keys — avoid N+1 lookups  
+- Maintain strict ordering across source groups during batch processing  
+
+## Running Validation
 
 ```bash
 dotnet run --project samples/NCMapper.Samples -- --scenario 301
 ```
 
-场景 301 输出双源、三源、批量、回调、反向各子场景的映射结果。运行前确认已安装 ORM 无关，Compose 属于核心库能力，不依赖任何扩展包。
+Scenario 301 outputs mapping results for dual-source, triple-source, batch, callback, and reverse sub-scenarios. No ORM installation is required beforehand — Compose is part of the core library and has zero external dependencies.
 
-## 验证合成配置
+## Validating Composition Configuration
 
-合成 DTO 同样参与映射验证。`Mapper.Validate()` 会扫描 `[MapFrom]` 类型对，包括 Compose 场景：
+Composition DTOs participate fully in mapping validation. `Mapper.Validate()` scans `[MapFrom]` type pairs, including Compose scenarios:
 
-- `[MapProperty]` 声明的来源类型或字段名不存在时，编译期给出诊断，运行时 `Validate()` 也会报告
-- 主源与副源类型写反（把副源类型填进 `[MapFrom]`）会在合成调用时暴露
+- If a `[MapProperty]` declares a nonexistent source type or field name, diagnostics appear at compile time — and `Validate()` reports them at runtime  
+- Swapping primary and secondary source types (e.g., placing a secondary type in `[MapFrom]`) surfaces at composition call time  
 
-建议在合成 DTO 定义完成后立即运行一次 `Validate()`，确认所有 `[MapProperty]` 来源合法（[验证与诊断](../how-to/infrastructure/validation.md)）。
+We recommend running `Validate()` immediately after defining your composition DTO to confirm all `[MapProperty]` declarations resolve correctly ([Validation & Diagnostics](../how-to/infrastructure/validation.md)).
 
-## 常见坑
+## Common Pitfalls
 
-| 坑 | 现象 | 改法 |
-|----|------|------|
-| 副源字段漏标 `[MapProperty]` | 合成 DTO 中副源字段保持默认值，无提示 | 副源字段一律 `[MapProperty(typeof(副源类型), nameof(...))]` 声明 |
-| 混淆主源与副源 | 副源字段被主源同名属性覆盖或漏映射 | 主源 = `[MapFrom]` 类型；其余全部显式声明来源 |
-| `ComposeList` 源数组长度不一致 | 映射错位，出现错误数据 | 确保每组源对象数量与顺序一致 |
-| 反向直调期望写回副源 | 副源字段在实体上无变化 | 副源写回需在业务层单独处理（见第 7 节） |
-
----
-
-## 速查表
-
-| 场景 | API | 说明 |
-|------|-----|------|
-| 声明合成 DTO | `[MapFrom(typeof(主源))]` + `[MapProperty(typeof(副源), ...)]` | 主源按名匹配，副源显式声明 |
-| 双源合成 | `Mapper.Compose<T>(src1, src2)` | 主源 + 一个副源 |
-| 多源合成 | `Mapper.Compose<T>(src1, src2, src3, ...)` | 任意数量源（演示至三源） |
-| 批量合成 | `Mapper.ComposeList<T>(sourceGroups)` | 源对象数组的数组 |
-| 合成后处理 | `Mapper.Compose<T>(dto => ..., sources)` | 内联 Action 回调 |
-| 反向直调 | `dto.MapToOrderEntity()` | 只写回主源字段（子源字段不参与） |
+| Pitfall | Symptom | Fix |
+|---------|---------|-----|
+| Missing `[MapProperty]` on secondary-source fields | Secondary fields retain default values — silent failure | Always declare secondary fields with `[MapProperty(typeof(SecondaryType), nameof(...))]` |
+| Confusing primary vs. secondary sources | Secondary fields overwritten or omitted due to naming collisions | Primary source = type in `[MapFrom]`; all others must declare source types explicitly |
+| Mismatched lengths in `ComposeList` source arrays | Misaligned mappings → incorrect data | Ensure every inner array has identical length and consistent ordering |
+| Expecting reverse mapping to write back secondary sources | Secondary fields unchanged in target entities | Secondary-source updates must be handled separately in the business layer (see Section 7) |
 
 ---
 
-## 相关文档
+## Quick Reference Table
 
-- [Compose 多源合成](../how-to/compose/compose.md)：API 详解与 AOT 行为
-- [快速开始](../getting-started/tutorial-15min.md)：15 分钟基础映射演练
-- [ORM 投影场景演练](./orm-projection-tutorial.md)：查询侧合成 DTO
+| Scenario | API | Description |
+|----------|-----|-------------|
+| Declare composition DTO | `[MapFrom(typeof(PrimarySource))]` + `[MapProperty(typeof(SecondarySource), ...)]` | Primary-source properties matched by name; secondary sources declared explicitly |
+| Dual-source composition | `Mapper.Compose<T>(src1, src2)` | Primary source + one secondary source |
+| Multi-source composition | `Mapper.Compose<T>(src1, src2, src3, ...)` | Any number of sources (demonstrated up to three) |
+| Batch composition | `Mapper.ComposeList<T>(sourceGroups)` | Jagged array: outer = DTOs, inner = per-DTO source objects |
+| Post-composition processing | `Mapper.Compose<T>(dto => ..., sources)` | Inline `Action` callback executed after composition |
+| Reverse direct mapping | `dto.MapToOrderEntity()` | Writes back *only* primary-source fields (secondary fields ignored) |
+
+---
+
+## Related Documentation
+
+- [Multi-Source Composition (Compose)](../how-to/compose/compose.md): Full API reference and AOT behavior  
+- [Quick Start](../getting-started/tutorial-15min.md): 15-minute foundational mapping walkthrough  
+- [ORM Projection Scenario Walkthrough](./orm-projection-tutorial.md): DTO composition on the query side

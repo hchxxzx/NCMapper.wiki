@@ -1,42 +1,35 @@
----
-wiki-id: how-to/orm/freesql-multi-table
-涉及诊断码: （无）
-库版本: v1.0.0+
-更新时间: 2026-09-15
----
+# FreeSql Projection (II): Multi-Table Queries
 
-# FreeSql 投影（二）：多表查询
+## Overview
 
-## 概述
+NCMapper supports `AsDto` projection for FreeSql multi-table queries via `ISelect<T1, T2>` or `ISelect<T1, T2, T3>`. Fields in the DTO are annotated with `[MapProperty(typeof(Tx), ...)]` to declare their source table(s). Multi-table projection performs JOINs and column pruning on the SQL side, avoiding full-entity loading.
 
-NCMapper 支持 FreeSql 多表查询的 `AsDto` 投影：通过 `ISelect<T1, T2>` 或 `ISelect<T1, T2, T3>` 连接多表，在 DTO 上用 `[MapProperty(typeof(Tx), ...)]` 标记字段来源。多表投影在 SQL 侧完成 JOIN 和列裁剪，避免全量加载。
+Core API: `fsql.Select<T1, T2>().LeftJoin(...).AsDto().ToList<TDto>()`
 
-核心 API：`fsql.Select<T1, T2>().LeftJoin(...).AsDto().ToList<TDto>()`
-
-> **相关 API**：`NCMapperFreeSqlExtensions.ThrowOnIncludeApplicationFailure`——自动 Include 部分失败时是否向调用方重抛异常的全局开关（`public static bool` 字段，默认 `false` 保留降级契约并 Trace 留痕；置 `true` 后失败对调用方显式可见）（源码锚：NCMapperFreeSqlExtensions.Support.cs:368）。
+> **Related API**: `NCMapperFreeSqlExtensions.ThrowOnIncludeApplicationFailure` — A global toggle (`public static bool` field, default `false`) controlling whether exceptions from partial automatic `Include` failures are re-thrown to callers. When `false`, degradation is preserved and a trace log is emitted; when `true`, failures become explicitly visible to callers. (Source anchor: NCMapperFreeSqlExtensions.Support.cs:368)
 
 ---
 
-## 1. 双表查询
+## 1. Two-Table Query
 
-### 用法
+### Usage
 
-[!code-csharp[FreeSql 多表：using NCMapper.FreeSql 与双表联投](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_TwoTableJoin)]
+[!code-csharp[FreeSql Multi-Table: using NCMapper.FreeSql and Two-Table Join Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_TwoTableJoin)]
 
-DTO 定义（字段来自两个表）：
+DTO definition (fields sourced from two tables):
 
 ```csharp
-[MapFrom(typeof(OrderEntity))]  // 主表
+[MapFrom(typeof(OrderEntity))]  // Primary table
 public class OrderDetailDto
 {
-    // 主表字段
+    // Fields from primary table
     [MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderNo))]
     public string OrderNumber { get; set; } = "";
 
     [MapProperty(typeof(OrderEntity), nameof(OrderEntity.Amount))]
     public decimal Amount { get; set; }
 
-    // 副表字段
+    // Fields from secondary table
     [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Name))]
     public string CustomerName { get; set; } = "";
 
@@ -45,7 +38,7 @@ public class OrderDetailDto
 }
 ```
 
-生成的 SQL：
+Generated SQL:
 
 ```sql
 SELECT a.OrderNo, a.Amount, b.Name, b.Phone
@@ -53,41 +46,41 @@ FROM Orders a
 LEFT JOIN Customers b ON a.UserId = b.Id
 ```
 
-**要点**：
+**Key points**:
 
-- `[MapFrom]` 标注主表类型，`[MapProperty]` 标注跨表字段来源
-- 支持 `LeftJoin`、`InnerJoin`、`RightJoin` 三种 JOIN 类型
-- DTO 的 `[MapProperty]` 精确声明字段来自哪个表
-- SQL 侧完成 JOIN 和列裁剪，不传输多余列
+- `[MapFrom]` annotates the primary table type; `[MapProperty]` declares the source table for cross-table fields.
+- Supports three JOIN types: `LeftJoin`, `InnerJoin`, and `RightJoin`.
+- Each `[MapProperty]` in the DTO precisely declares which table supplies that field.
+- JOIN and column pruning occur on the SQL side—no extraneous columns are transmitted.
 
-### JOIN 类型
+### JOIN Types
 
 ```csharp
-// LeftJoin（左连接）
+// LeftJoin (left outer join)
 fsql.Select<OrderEntity, CustomerEntity>()
     .LeftJoin((o, c) => o.UserId == c.Id)
 
-// InnerJoin（内连接）
+// InnerJoin (inner join)
 fsql.Select<OrderEntity, CustomerEntity>()
     .InnerJoin((o, c) => o.UserId == c.Id)
 
-// RightJoin（右连接）
+// RightJoin (right outer join)
 fsql.Select<OrderEntity, CustomerEntity>()
     .RightJoin((o, c) => o.UserId == c.Id)
 ```
 
 ---
 
-## 2. 三表查询
+## 2. Three-Table Query
 
-### 用法
+### Usage
 
-[!code-csharp[FreeSql 三表 Join AsDto Compose](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_MultiTableThreeWay)]
+[!code-csharp[FreeSql Three-Table Join AsDto Compose](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_MultiTableThreeWay)]
 
-DTO 定义（字段来自三个表）：
+DTO definition (fields sourced from three tables):
 
 ```csharp
-[MapFrom(typeof(OrderEntity))]  // 主表
+[MapFrom(typeof(OrderEntity))]  // Primary table
 public class ReportDto
 {
     [MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderNo))]
@@ -104,60 +97,60 @@ public class ReportDto
 }
 ```
 
-**要点**：
+**Key points**:
 
-- 最多支持 3 表 JOIN（`ISelect<T1, T2, T3>`）
-- 每个 `LeftJoin` lambda 的参数顺序与 `Select<T1, T2, T3>` 一致
-- `From<T2>` lambda 参 `ISelectFromExpression<T1>`
+- Supports up to three tables (`ISelect<T1, T2, T3>`).
+- Parameter order in each `LeftJoin` lambda matches the generic arguments of `Select<T1, T2, T3>`.
+- The `From<T2>` lambda parameter implements `ISelectFromExpression<T1>`.
 
 ---
 
-## 3. 多表 Compose 降级
+## 3. Multi-Table Compose Degradation
 
-当多表查询无法在 SQL 侧完成投影时（如需要运行时计算、Convert 等），NCMapper 自动降级为内存 Compose：
+When multi-table projection cannot be fully expressed in SQL (e.g., due to runtime computation, `Convert`, etc.), NCMapper automatically degrades to in-memory Compose:
 
 ```
 ISelect<T1, T2>.AsDto().ToList<TDto>()
-    → 检测到不可投影的字段
-    → 降级：SQL 查全量（所有需要的列）
-    → 内存侧调用 Mapper.Compose 合成 DTO
+    → Detects non-projectable fields
+    → Degrades: SQL fetches all required columns (full load)
+    → In-memory calls Mapper.Compose to assemble the DTO
 ```
 
-### 降级路径行为
+### Degradation Path Behavior
 
-| 行为 | 投影路径 | 降级路径 |
+| Behavior | Projection Path | Degradation Path |
 |---|---|---|
-| 自动 Include | ✅ 生效 | ✅ 生效 |
-| PostMap 回调 | ✅ 触发 | ✅ 触发 |
-| GlobalFilter | ✅ 传播 | ✅ 传播 |
-| 列裁剪 | ✅ SQL 侧 | ❌ 查全量 |
+| Automatic `Include` | ✅ Applied | ✅ Applied |
+| `PostMap` callbacks | ✅ Invoked | ✅ Invoked |
+| `GlobalFilter` propagation | ✅ Propagated | ✅ Propagated |
+| Column pruning | ✅ SQL-side | ❌ Full column load |
 
-> **降级路径的 Include 行为**：降级路径同样自动 Include 导航属性（FreeSql 侧经 IncludeByPropertyName / EFCore 侧经导航收集器自动追加），无需手动 `.Include()`；`[MapNoAutoInclude]` 可排除指定导航属性。
-
----
-
-## 4. 多表 WithSql
-
-当需要复杂 SQL（子查询、CTE 等）时，用 `WithSql` 传入自定义 SQL：
-
-[!code-csharp[FreeSql 多表 WithSql 双数据源替换](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_TwoTableWithSql)]
-
-**要点**：
-
-- 多表 WithSql：`sqlT2` 参数必填（指定第二张表的 SQL）
-- `WithSql(sqlT1, sqlT2, param)` — 两个 SQL 对应两张表
-- WithSql 后仍可链式调用 `LeftJoin` 等操作
+> **`Include` behavior in degradation path**: Navigation properties are still automatically included (via FreeSql’s `IncludeByPropertyName` or EF Core’s navigation collector), without requiring manual `.Include()`. Use `[MapNoAutoInclude]` to exclude specific navigation properties.
 
 ---
 
-## 5. GlobalFilter 传播
+## 4. Multi-Table `WithSql`
 
-FreeSql 的 `GlobalFilter`（软删除、租户隔离等）自动传播到多表查询的两条路径：
+For complex SQL (subqueries, CTEs, etc.), use `WithSql` to supply custom SQL:
+
+[!code-csharp[FreeSql Multi-Table WithSql: Dual Data Source Replacement](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_TwoTableWithSql)]
+
+**Key points**:
+
+- For multi-table `WithSql`: the `sqlT2` parameter is mandatory (specifies SQL for the second table).
+- Signature: `WithSql(sqlT1, sqlT2, param)` — two SQL strings correspond to two tables.
+- After `WithSql`, you may still chain `LeftJoin`, etc.
+
+---
+
+## 5. `GlobalFilter` Propagation
+
+FreeSql’s `GlobalFilter` (e.g., soft-delete, tenant isolation) is automatically propagated to both projection and degradation paths in multi-table queries:
 
 ```csharp
 fsql.GlobalFilter.Apply<ISoftDelete>("SoftDelete", e => e.IsDeleted == false);
 
-// 多表查询自动附加 WHERE 条件
+// Multi-table query automatically appends WHERE conditions
 var dtos = fsql.Select<OrderEntity, CustomerEntity>()
     .LeftJoin((o, c) => o.UserId == c.Id)
     .AsDto()
@@ -166,27 +159,27 @@ var dtos = fsql.Select<OrderEntity, CustomerEntity>()
 //      WHERE a.IsDeleted = false AND b.IsDeleted = false
 ```
 
-**要点**：
+**Key points**:
 
-- GlobalFilter 在投影路径和降级路径均生效
-- 多表查询时，所有参与 JOIN 的表（实现了过滤接口的）都会附加 WHERE 条件
+- `GlobalFilter` applies in both projection and degradation paths.
+- For multi-table queries, `WHERE` conditions are appended to *all* joined tables implementing the filter interface.
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：跨表字段未标注 [MapProperty] 来源
+### Misuse 1: Cross-Table Fields Missing `[MapProperty]` Source Annotation
 
 ```csharp
-// ❌ 误用：跨表字段没有 [MapProperty(typeof(T2), ...)]
-// DTO 的跨表字段没有标注 → 该字段保持默认值
+// ❌ Misuse: Cross-table field lacks [MapProperty(typeof(T2), ...)]
+// Unannotated cross-table field retains its default value
 [MapFrom(typeof(OrderEntity))]
 public class OrderDetailDto
 {
-    public string CustomerName { get; set; } = "";  // 无 [MapProperty] → 默认值
+    public string CustomerName { get; set; } = "";  // No [MapProperty] → defaults
 }
 
-// ✅ 正确：跨表字段必须显式声明来源类型
+// ✅ Correct: Cross-table fields must explicitly declare source type
 [MapFrom(typeof(OrderEntity))]
 public class OrderDetailDto
 {
@@ -195,18 +188,18 @@ public class OrderDetailDto
 }
 ```
 
-### 误用 2：多表 WithSql 缺少 sqlT2
+### Misuse 2: Missing `sqlT2` in Multi-Table `WithSql`
 
 ```csharp
-// ❌ 误用：双表 WithSql 只传一个 SQL
+// ❌ Misuse: Two-table WithSql supplied with only one SQL
 var dtos = fsql.Select<OrderEntity, CustomerEntity>()
-    .WithSql("SELECT * FROM Orders WHERE Amount > 1000")  // 缺少 sqlT2
+    .WithSql("SELECT * FROM Orders WHERE Amount > 1000")  // Missing sqlT2
     .LeftJoin((o, c) => o.UserId == c.Id)
     .AsDto()
     .ToList<OrderDetailDto>();
-// 运行时异常：CustomerEntity 无数据源
+// Runtime exception: CustomerEntity has no data source
 
-// ✅ 正确：双表 WithSql 需传两个 SQL
+// ✅ Correct: Two-table WithSql requires two SQL strings
 var dtos = fsql.Select<OrderEntity, CustomerEntity>()
     .WithSql("SELECT * FROM Orders WHERE Amount > 1000",
              "SELECT * FROM Customers")
@@ -215,79 +208,79 @@ var dtos = fsql.Select<OrderEntity, CustomerEntity>()
     .ToList<OrderDetailDto>();
 ```
 
-### 点路径能力
+### Dot-Path Capabilities
 
-多表 Compose 投影支持**点路径**与**推导扁平化**（与单表一致，BuildCompose/BuildCompose3 复用段链共用循环）：
+Multi-table Compose projection supports **dot-path notation** and **inferred flattening**, consistent with single-table behavior (shared reuse of `BuildCompose`/`BuildCompose3` segment chains and loops):
 
 ```csharp
-// 点路径：显式声明嵌套字段（2026-08 起四引擎一致支持）
+// Dot-path: Explicitly declare nested field (supported uniformly across all four engines since 2026-08)
 [MapProperty(typeof(CustomerEntity), "Address.City")]
 public string CustomerCity { get; set; } = "";
 
-// 推导扁平化：属性名自动拆解（AddressCity → Address.City）
+// Inferred flattening: Property name auto-resolves (AddressCity → Address.City)
 public string? AddressCity { get; set; }
 
-// 两者均经 JOIN 或降级路径生效；失败时 Trace 输出（不再静默跳过）
+// Both work under JOIN or degradation paths; failures emit Trace output (no longer silently skipped)
 ```
 
 ---
 
-## 小结
+## Summary
 
-| 能力 | API | 特性 |
+| Capability | API | Feature |
 |---|---|---|
-| 双表查询 | `Select<T1,T2>().LeftJoin(...).AsDto()` | SQL 侧 JOIN |
-| 三表查询 | `Select<T1,T2,T3>().LeftJoin(...)` | 最多 3 表 |
-| JOIN 类型 | LeftJoin / InnerJoin / RightJoin | 三种 JOIN |
-| 降级路径 | 自动触发 | SQL 全量→内存 Compose |
-| WithSql | `WithSql(sqlT1, sqlT2, param)` | 自定义 SQL，sqlT2 必填 |
-| GlobalFilter | 自动传播 | 两路径均生效 |
+| Two-table query | `Select<T1,T2>().LeftJoin(...).AsDto()` | JOIN performed on SQL side |
+| Three-table query | `Select<T1,T2,T3>().LeftJoin(...)` | Maximum 3 tables supported |
+| JOIN types | `LeftJoin` / `InnerJoin` / `RightJoin` | All three standard JOIN types |
+| Degradation path | Automatically triggered | Full SQL load → in-memory Compose |
+| `WithSql` | `WithSql(sqlT1, sqlT2, param)` | Custom SQL; `sqlT2` is mandatory for two-table scenarios |
+| `GlobalFilter` | Automatically propagated | Applies to both projection and degradation paths |
 
-## Fluent DTO 支持现状
+## Fluent DTO Support Status
 
-跨表字段的 **Fluent 通道**声明（`FromSource`）在多表场景经合成面强制降级闭合：`FromSource` 声明无逐属性投影明细（`HasComposeMappings` 承载），Compose 合成走内存多源合成——与特性通道跨表字段（`[MapProperty(FromSource)]`）的降级路径行为一致。主链纯可翻译声明仍可享受投影加速（见 FreeSql 单表篇口径）。
+In multi-table scenarios, **Fluent-channel** declarations for cross-table fields (`FromSource`) are *forced to degrade* at the composition surface: `FromSource` declarations lack per-property projection details (`HasComposeMappings` carries them), so Compose synthesis proceeds via in-memory multi-source composition — matching the degradation-path behavior of attribute-based cross-table fields (`[MapProperty(FromSource)]`). Purely translatable declarations on the main chain still benefit from projection acceleration (see FreeSql Single-Table guide).
 
 ---
 
+Runnable demo on this page (Scenario 503, FreeSql in-memory mode):
 
-本页可运行演示（场景 503，FreeSql 内存模式）：
+[!code-csharp[Two-Table JOIN Projection: Cross-Table Field Retrieval](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_TwoTableJoin)]
 
-[!code-csharp[双表 JOIN 投影：跨表字段取数](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_TwoTableJoin)]
+[!code-csharp[One-to-Many Navigation Collection Projection: IncludeMany](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
 
-[!code-csharp[一对多导航集合投影：IncludeMany](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+[!code-csharp[Fluent DTO Projection (Registry-Based)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_FluentProjection)]
 
-[!code-csharp[Fluent DTO 投影（注册表承载）](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_FluentProjection)]
+> Projection consumption contract (snapshot-first): Cross-table declarations (attribute `[MapProperty(FromSource)]` / Fluent `FromSource`) are carried by runtime snapshot `ComposeMappings` details. In single-table `AsDto`, cross-table field projection is inferred from primary-source navigation properties. Unregistered cases fall back to attribute resolution, preserving existing behavior.
 
-> 投影消费口径（快照优先）：跨表声明（特性 `[MapProperty(FromSource)]` / Fluent `FromSource`）由运行时快照的 `ComposeMappings` 明细承载，单表 `AsDto` 时经主源导航属性推断完成跨表字段投影；未注册对回退特性解析，行为不变。
+### Fluent Compose Unlocking
 
-### Fluent Compose 解锁
+Fluent-channel multi-source `FromSource` declarations in ORM projection have shifted from “always-degrade-to-in-memory-mapping” to **fine-grained translatability evaluation**:
 
-Fluent 通道的多源 `FromSource` 声明对在 ORM 投影面已由"恒降级内存映射"改为**明细可译性判定**：
-
-| 声明形态 | 投影行为 |
+| Declaration Form | Projection Behavior |
 | --- | --- |
-| 副源字段直取 / 点路径 / 索引段（无脱敏/转换/格式化/JSON/条件守卫承载） | **可译**——走 SQL 侧投影（单表导航推断 + 双表 Compose 门面双路生效，跨表字段首次真正可映射） |
-| cm 级 `Mask` / `Convert` / `Format` / `FromJson` / `When` 任一 | 维持降级（reason 标注具体类别） |
-| 对级 `AfterMapping` / `BeforeMapping` / `MapSubclass` | 维持降级 |
-| 声明有、产出无（`NCMAP_F29` 族） | 保守维持降级 |
+| Direct secondary-source field access / dot-path / index segment (no masking/conversion/formatting/JSON/conditional guards) | **Translatable** — projects on SQL side (single-table navigation inference + dual-table Compose facade both apply; cross-table fields become truly mappable for the first time) |
+| Any `cm`-level `Mask` / `Convert` / `Format` / `FromJson` / `When` | Remains degraded (reason tagged with specific category) |
+| Class-level `AfterMapping` / `BeforeMapping` / `MapSubclass` | Remains degraded |
+| Declaration present but no output produced (`NCMAP_F29` family) | Conservatively remains degraded |
 
-**排查入口**：降级发生时开启 `MapTracer.GloballyEnabled = true`，Trace 的 reason 类别（如 `含不可翻译声明（Mask）`）即不可译位——移除对应能力位即可走投影。
+**Troubleshooting entry point**: When degradation occurs, enable `MapTracer.GloballyEnabled = true`; the logged `reason` (e.g., `Contains non-translatable declaration (Mask)`) identifies the non-translatable element — removing it enables SQL-side projection.
 
-**如需维持当前两步形态**：不可译形态自动维持降级（无需操作）；可译形态如需保持自行两步查询 + 内存映射管道（`Mapper.MapList`）的做法——框架不提供全局回退开关。注意：降级内存映射不产出副源字段（跨表字段为 `default`）。
+**To retain current two-step pattern**: Non-translatable forms automatically degrade (no action needed); for translatable forms, if you prefer explicit two-step queries + in-memory mapping pipeline (`Mapper.MapList`), do so manually — the framework provides no global fallback switch. Note: Degraded in-memory mapping does *not* populate secondary-source fields (cross-table fields remain `default`).
 
-## 配套示例
+## Companion Examples
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 503
 ```
 
-代码见 `samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs` 中的 `TwoTableJoin`、`IncludeManyNavigation` 与 `FluentProjection` 方法；场景 501 另含特性通道多表 Compose 演示（`05-Orm/FreeSqlScenarios.cs` 的 `MultiTableTwoWay` / `MultiTableThreeWay`）。
+The corresponding code is located in the `TwoTableJoin`, `IncludeManyNavigation`, and `FluentProjection` methods within `samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs`. Scenario 501 additionally includes a demonstration of multi-table Compose via attribute-based configuration (`MultiTableTwoWay` / `MultiTableThreeWay` in `05-Orm/FreeSqlScenarios.cs`).
 
 ---
 
-## 进一步阅读
 
-- [FreeSql（一）：单表](freesql-single-table.md) · [FreeSql（三）：高级终端方法](freesql-advanced.md)
-- 技术文档：[NCMapper.FreeSql 扩展包](../../explanation/orm-freesql.md) §11.2
-- 扩展源码：`src/NCMapper.FreeSql/NCMapperFreeSqlExtensions.cs`
+## Further Reading
+
+- [FreeSql (I): Single-Table Operations](freesql-single-table.md) · [FreeSql (III): Advanced Terminal Methods](freesql-advanced.md)
+- Technical Documentation: [NCMapper.FreeSql Extension Package](../../explanation/orm-freesql.md) §11.2
+- Extension Source Code: `src/NCMapper.FreeSql/NCMapperFreeSqlExtensions.cs`

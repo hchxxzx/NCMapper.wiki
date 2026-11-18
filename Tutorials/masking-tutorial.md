@@ -1,39 +1,34 @@
----
-wiki-id: tutorials/masking-tutorial
-涉及诊断码:
-库版本: v1.0.0+
-更新时间: 2026-09-29
----
+# Sensitive Data Masking Tutorial: Compliance-Driven Masking in a Customer Support Backend
 
-# 敏感数据脱敏演练：客服后台合规打码
+## Overview
 
-## 概述
+This tutorial addresses a compliance requirement: a customer support backend must display customer information, and security policies mandate that personally identifiable information (PII) — such as phone numbers, ID card numbers, and bank account numbers — **must be masked upon display**. Data is retrieved unchanged from storage, but masking is applied automatically at the presentation layer. Furthermore, masking strategies must be swappable across environments (e.g., overseas deployments) without modifying application code.
 
-本教程解决一个合规场景：客服后台要展示客户资料，安全要求手机号、身份证号、银行卡号等个人敏感信息**必须打码展示**——数据照常查出，展示层自动脱敏，且不同环境（如海外部署）可以换脱敏策略而不改代码。你会把一套客户资料页从"明文直出"改造成"自动打码"，并验证效果。
+You will transform a customer profile page from “plaintext output” to “automatic masking”, then verify the behavior end-to-end.
 
-示例与 `samples/NCMapper.Samples` 的 06 场景（605）语义一致，可运行验证；各节直接给出简明示意代码，文末附完整代码示意便于整体理解。脱敏全部用法见 [数据脱敏](../how-to/infrastructure/masking.md)，本教程侧重把脱敏接进一个真实页面。
+The examples align semantically with scenario 06 (ID: 605) in `samples/NCMapper.Samples` and are fully executable for validation. Each section provides concise illustrative code snippets; complete working code is provided at the end for holistic understanding. For full coverage of masking capabilities, see [Data Masking](../how-to/infrastructure/masking.md); this tutorial focuses specifically on integrating masking into a realistic page flow.
 
 ---
 
-## 1. 场景：客服后台的客户资料页
+## 1. Scenario: Customer Profile Page in the Support Backend
 
-安全合规给出的要求清单：
+Security and compliance requirements:
 
-| 字段 | 要求 | 效果示例 |
-|------|------|---------|
-| 手机号 | 中间打码 | `138****5678` |
-| 身份证号 | 只留头尾 | `1101**********34` |
-| 银行卡号 | 只留后四位 | `************2233` |
-| 邮箱 | 账号名打码 | `u***@example.com` |
-| 中文姓名 | 保留姓氏 | `张**` |
+| Field | Requirement | Example Output |
+|-------|-------------|----------------|
+| Phone number | Mask middle digits | `138****5678` |
+| ID card number | Retain only first 4 and last 2 digits | `1101**********34` |
+| Bank card number | Retain only last 4 digits | `************2233` |
+| Email address | Mask local part (username) | `u***@example.com` |
+| Chinese name | Retain surname only | `张**` |
 
-关键设计约束：**数据库实体不动**（存储永远是明文，这是业务需要），脱敏只发生在"实体 → DTO"的展示映射层。
+Key design constraint: **Database entities remain unmodified** (data is always stored in plaintext — required by business logic). Masking occurs *only* during the “Entity → DTO” mapping step used for display.
 
 ---
 
-## 2. 第一步：在 DTO 属性上声明脱敏规则
+## 2. Step 1: Declare Masking Rules on DTO Properties
 
-NCMapper 内置 9 种脱敏规则，`[Mask]` 特性直接标注在 DTO 属性上：
+NCMapper ships with 9 built-in masking rules. Use the `[Mask]` attribute directly on DTO properties:
 
 ```csharp
 [MapFrom(typeof(CustomerEntity))]
@@ -47,25 +42,25 @@ public class CustomerMaskedDto
 }
 ```
 
-映射时自动打码，业务代码零改动。9 种内置规则与保留位数：
+Masking is applied automatically during mapping — no changes required to business logic. The 9 built-in rules and their behaviors:
 
-| 规则 | 类 | 效果 |
-|------|-----|------|
-| 手机号 | `MaskPhone` | `138****5678` |
-| 身份证 | `MaskIdCard` | `1101**********34` |
-| 银行卡 | `MaskBankCard` | `************2233` |
-| 邮箱 | `MaskEmail` | `u***@example.com` |
-| 中文姓名 | `MaskChineseName` | `张**` |
-| 地址 | `MaskAddress` | 保留省市，后面打码 |
-| IP | `MaskIp` | `192.168.*.*` |
-| 车牌 | `MaskLicensePlate` | `京A***45` |
-| 座机 | `MaskLandline` | `010-66****88` |
+| Rule | Type | Effect |
+|------|------|--------|
+| Phone number | `MaskPhone` | `138****5678` |
+| ID card number | `MaskIdCard` | `1101**********34` |
+| Bank card number | `MaskBankCard` | `************2233` |
+| Email address | `MaskEmail` | `u***@example.com` |
+| Chinese name | `MaskChineseName` | `张**` |
+| Address | `MaskAddress` | Retain province/city, mask remaining parts |
+| IP address | `MaskIp` | `192.168.*.*` |
+| License plate | `MaskLicensePlate` | `京A***45` |
+| Landline | `MaskLandline` | `010-66****88` |
 
 ---
 
-## 3. 第二步：自定义打码规则（转换器形态）
+## 3. Step 2: Custom Masking Rules (Converter-Based)
 
-内置规则不够用时（比如公司内部有自己的打码规范），用 `[Convert]` 挂一个自定义转换器——演示项目里的客户电话就是这么做的（摘自共享模型 `CustomerDto`）：
+When built-in rules are insufficient (e.g., your organization has proprietary masking standards), use `[Convert]` to attach a custom converter — as demonstrated in the sample project’s handling of customer phone numbers (excerpted from shared model `CustomerDto`):
 
 ```csharp
 public class CustomerDto
@@ -78,73 +73,76 @@ public class CustomerDto
 }
 ```
 
-调用侧不变，照常映射即可（与演示场景 `Mask_ConvertUsing` 同型）：
+The calling code remains unchanged — mapping proceeds normally (identical to demo scenario `Mask_ConvertUsing`):
 
-[!code-csharp[脱敏映射声明形态](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_MaskedCustomerMap)]
+[!code-csharp[Masking via converter declaration](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_MaskedCustomerMap)]
 
-选择建议：规则与主流一致（手机号、身份证等）用 `[Mask]` 内置规则；公司自有规范用 `[Convert]` + 自定义转换器。
-
----
-
-## 4. 第三步：Fluent 通道的等价写法
-
-DTO 不想被脱敏标注污染？Fluent 通道有等价的链式终端 `.Mask<TMask>()`，写在配置类的 Member 段里：
-
-[!code-csharp[Fluent 通道等价脱敏 .Member().Mask<TMask>()](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]
-
-`TMask` 是脱敏实现类型（须实现 `IMask`，如内置的 `MaskPhone`/`MaskIdCard`/`MaskBankCard`/`MaskEmail`/`MaskChineseName`）。目标属性类型由 `.Member(d => d.CustomerPhone)` 锚定，**不再需要在 `Mask<>` 里重复写一遍字段类型**。源侧省略 `From` 时按目标字段名自动解析同名属性；也可先 `.From(s => s.X)` 显式指定来源再脱敏（旧写法表达不出的组合）。
-
-两条通道语义等价（同一类型对仍受双声明互斥约束 `NCMAP_F11`），按项目的通道选择惯例走即可。
+Recommendation: Use `[Mask]` with built-in rules for common patterns (phone, ID, etc.). Use `[Convert]` + custom converters for organization-specific conventions.
 
 ---
 
-## 5. 第四步：按环境切换脱敏策略
+## 4. Step 3: Fluent API Equivalent Syntax
 
-海外部署要求手机号按当地规范打码——**不改 DTO 特性标注**，运行时替换脱敏实现：
+Prefer to keep DTOs free of masking annotations? The Fluent API offers an equivalent chainable terminal method `.Mask<TMask>()`, declared inside the configuration class’s `Member` section:
 
-[!code-csharp[脱敏提供器：查看当前实现 Resolve](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResolveMask)]
-[!code-csharp[脱敏提供器：全局替换 Override](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
-[!code-csharp[脱敏提供器：恢复内置默认 Reset](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResetMasks)]
+[!code-csharp[Fluent API equivalent: .Member().Mask<TMask>()](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]
 
-替换是全局生效的（所有用 `MaskPhone` 的映射一起切），适合按部署环境在启动时配置，不建议在请求中频繁切换。
+Here, `TMask` is the masking implementation type (must implement `IMask`, e.g., `MaskPhone`, `MaskIdCard`, `MaskBankCard`, `MaskEmail`, or `MaskChineseName`). The target property is bound via `.Member(d => d.CustomerPhone)` — **no need to repeat the field type inside `Mask<>`**. If `.From(...)` is omitted, the source property is resolved automatically by name; alternatively, you may explicitly specify the source using `.From(s => s.X)` before applying masking (enabling combinations not expressible in attribute-based syntax).
 
----
-
-## 6. 对照表：一眼验证打码效果
-
-上线的验证方法：把 9 种内置规则与原值逐一对照输出，确认每个字段都真的变了：
-
-[!code-csharp[内置九类掩码演示](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_BuiltinNine)]
-
-演示代码里有一条硬断言值得搬进项目测试：**脱敏输出必须与原值不同且含掩码符号**——防止"假脱敏"（规则配错导致明文直出还以为打了码）。
+Both approaches are semantically equivalent (and subject to the same mutual-exclusion constraint `NCMAP_F11` for duplicate declarations on the same type pair). Choose based on your team’s established convention.
 
 ---
 
-## 7. 与 ORM 投影的配合提醒
+## 5. Step 4: Switch Masking Strategies by Environment
 
-如果客户列表走 FreeSql / EF Core 投影（`AsDto` 直接出 DTO），要注意：**脱敏是 .NET 代码，SQL 翻译不了**——标了脱敏的 DTO 会自动触发投影降级（SQL 查实体 + 内存映射，特性全量生效）。列表量大时可感知多一次查询，判断与优化建议见 [ORM 降级机制](../explanation/orm-degradation.md)。
+Overseas deployments require phone numbers to be masked per local regulations — **without changing DTO attributes**, swap the masking implementation at runtime:
 
----
+[!code-csharp[Mask provider: inspect current implementation via Resolve](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResolveMask)]
+[!code-csharp[Mask provider: globally override via Override](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
+[!code-csharp[Mask provider: restore built-in defaults via Reset](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResetMasks)]
 
-## 8. 常见问题
-
-**脱敏会改数据库里的数据吗？** 不会。脱敏只发生在映射产物（DTO）上，实体与存储始终是明文；只有把 DTO 再写回实体时才需要留意（展示 DTO 不该用于保存，见 [日常双向映射演练 §6](mapping-tutorial.md) 的方向性忽略）。
-
-**掩码符号能换吗？** 自定义规范用 `[Convert]` + 自定义转换器实现（第 3 节），内置规则的保留位数不支持配置。
-
-**同一字段既要格式化又要脱敏行不行？** 目前不建议在同一属性上叠两套规则，组合行为以 [数据脱敏](../how-to/infrastructure/masking.md) 的说明为准；需要时拆成两个字段各自声明。
+Overrides apply globally (all mappings using `MaskPhone` switch simultaneously), making them ideal for environment-specific setup at application startup. Frequent switching per request is discouraged.
 
 ---
 
-## 9. 完整代码示意
+## 6. Reference Table: Quick Verification of Masking Effects
 
-把第 2~6 步汇成脱敏模块的完整落地代码（教学完整示意；`JapanPhoneMask` 为自定义实现示例）：
+Validation before deployment: compare all 9 built-in masking outputs side-by-side against original values to confirm every field is actually masked:
+
+[!code-csharp[Built-in nine masking types demo](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_BuiltinNine)]
+
+The sample includes a strict assertion worth adopting in your test suite: **masked output must differ from the original value *and* contain masking symbols** — preventing “false masking” (e.g., misconfigured rules resulting in plaintext output mistakenly assumed to be masked).
+
+---
+
+## 7. Integration Note: Working with ORM Projections
+
+If customer lists are projected directly via FreeSql / EF Core (`AsDto` producing DTOs directly), note: **masking is .NET code and cannot be translated to SQL**. DTOs annotated with masking attributes automatically trigger projection fallback (SQL fetches entities, then in-memory mapping applies all attributes). For large lists, this incurs an extra round-trip; see [ORM Degradation Mechanism](../explanation/orm-degradation.md) for detection and optimization guidance.
+
+---
+
+## 8. Frequently Asked Questions
+
+**Does masking modify data in the database?**  
+No. Masking applies *only* to mapping results (DTOs). Entities and persisted data remain unaltered in plaintext. Only if a masked DTO is accidentally written back to an entity should you exercise caution (display DTOs must never be used for persistence — see directional ignore guidance in [Daily Bidirectional Mapping Tutorial §6](mapping-tutorial.md)).
+
+**Can I customize the masking symbol (e.g., `*` → `X`)?**  
+Yes — via `[Convert]` + custom converter (see Step 3). Built-in rule retention counts are not configurable.
+
+**Can I apply both formatting and masking to the same field?**  
+We currently discourage stacking multiple rules on a single property. Composite behavior is defined in [Data Masking](../how-to/infrastructure/masking.md); when needed, split the concern across two distinct fields with separate declarations.
+
+---
+
+## 9. Complete Code Illustration
+
+A consolidated, production-ready implementation combining Steps 2–6 (educational completeness; `JapanPhoneMask` shown as a custom implementation example):
 
 ```csharp
 using NCMapper;
 using NCMapper.Attributes;
 
-// ================= 1. 实体（存储明文，业务需要） =================
+// ================= 1. Entity (stored in plaintext — business requirement) =================
 public class CustomerEntity
 {
     public string Name { get; set; } = "";
@@ -153,7 +151,7 @@ public class CustomerEntity
     public string Region { get; set; } = "";
 }
 
-// ================= 2. 展示 DTO（打码展示） =================
+// ================= 2. Display DTO (masked for presentation) =================
 [MapFrom(typeof(CustomerEntity))]
 public class CustomerMaskedDto
 {
@@ -170,25 +168,25 @@ public class CustomerMaskedDto
 }
 ```
 
-第 3 段「页面服务（映射即脱敏）」——`Phone` 已按 138\*\*\*\*5678 打码的可运行版本：
+Step 3 — “Page Service (Mapping = Automatic Masking)” — runnable version where `Phone` renders as `138****5678`:
 
-[!code-csharp[页面服务 Get：映射即脱敏](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MaskingCustomerGet)]
+[!code-csharp[Page service GET: mapping triggers masking](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MaskingCustomerGet)]
 
-第 4 段「按环境切换策略（应用启动时执行一次）」——`MaskProvider.Override<MaskPhone>(new JapanPhoneMask())` 的可运行包装（国内环境保持内置默认，无需任何代码）：
+Step 4 — “Environment-Based Strategy Switch (executed once at app startup)” — runnable wrapper for `MaskProvider.Override<MaskPhone>(new JapanPhoneMask())` (domestic deployments retain built-in defaults — zero code required):
 
-[!code-csharp[按环境 Override 注册（启动期执行一次）](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
+[!code-csharp[Environment-based Override registration (startup-time only)](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
 
-第 5 段「上线验证（放测试里）」——硬断言防"假脱敏"的可运行版本：
+Step 5 — “Production Smoke Test (place in unit tests)” — runnable hard assertion guarding against “false masking”:
 
-[!code-csharp[上线验证：脱敏输出必须与原值不同](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MaskingSmokeTour)]
+[!code-csharp[Smoke test: masked output must differ from original](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MaskingSmokeTour)]
 
-读这份代码的顺序：实体（明文存储）→ DTO（`[Mask]` 声明打码规则）→ 服务（一行映射自动生效）→ 启动配置（按环境换策略）→ 冒烟断言（防配错明文直出）。
+Recommended reading order: Entity (plaintext storage) → DTO (`[Mask]` declares rules) → Service (one-line mapping activates masking) → Startup config (environment-driven strategy swap) → Smoke assertion (prevents misconfiguration).
 
 ---
 
-## 相关文档
+## Related Documentation
 
-- [数据脱敏](../how-to/infrastructure/masking.md)：脱敏全部用法与规则表
-- [日常双向映射演练](mapping-tutorial.md)：展示 DTO 与保存 DTO 的隔离做法
-- [ORM 降级机制](../explanation/orm-degradation.md)：投影场景下脱敏触发的自动降级
-- [Fluent 转换](../how-to/fluent/convert.md)：Fluent 通道的转换器声明
+- [Data Masking](../how-to/infrastructure/masking.md): Full reference of all masking usages and rule tables  
+- [Daily Bidirectional Mapping Tutorial](mapping-tutorial.md): Guidance on isolating display DTOs from persistence DTOs  
+- [ORM Degradation Mechanism](../explanation/orm-degradation.md): How masking triggers automatic projection fallback in ORM scenarios  
+- [Fluent Conversion](../how-to/fluent/convert.md): Declaring converters via the Fluent API

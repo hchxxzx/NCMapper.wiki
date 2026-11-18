@@ -1,16 +1,17 @@
-<!-- 来源：NCMapper 主技术文档 §10 多源合成 Compose -->
-## 10. 多源合成 Compose
+<!-- Source: NCMapper Main Technical Documentation §10 Multi-Source Composition (Compose) -->
 
-> ⚠️ **Experimental API**（ 补注）：`Mapper.Compose` / `ComposeList` 及 `IMapper.Compose` 标注 `[Experimental("NCMapper001")]`，首次调用产生 NCMapper001 编译警告；该码为实验性 API 标记，与源生成器诊断码 NCMAP001 命名不同，请注意区分。
+## 10. Multi-Source Composition (Compose)
 
-当一个 DTO 的字段分散在多个实体中（如 `UserDto` 同时需要 `UserEntity` 的基本信息、`DepartmentEntity` 的部门名、`CompanyEntity` 的公司名），传统做法是分别查询再手工拼装。`Compose` 用 `[MapProperty(typeof(X), "field")]` 声明每个字段的来源实体，一次调用从多个源对象合成目标 DTO，支持批量合成与回调。
+> ⚠️ **Experimental API** (Note): `Mapper.Compose` / `ComposeList` and `IMapper.Compose` are annotated with `[Experimental("NCMapper001")]`. The first call triggers compiler warning NCMapper001; this code identifies experimental APIs and differs from the source generator diagnostic code NCMAP001—please distinguish them carefully.
 
-> 字段名字符串（`"field"`）与 `typeof + nameof` 双参均为**合法写法**，推荐 `nameof` 以获得编译期校验。`fromField` 支持 `xx.xx` 点路径（Compose 跨表点路径由源生成器拆段解析）；失败时输出 NCMAP005 带失败段名，详见 [§5.2](../reference/features.md) / [§18.3](limitations.md)。
+When a DTO’s fields are scattered across multiple entities (e.g., `UserDto` requires basic user info from `UserEntity`, department name from `DepartmentEntity`, and company name from `CompanyEntity`), the traditional approach is to query each entity separately and manually assemble the result. With `Compose`, you declare the source entity for each field using `[MapProperty(typeof(X), "field")]`, enabling a single call to synthesize the target DTO from multiple source objects—including support for batch composition and callbacks.
 
-### 10.1 基础用法
+> Both the field-name string (`"field"`) and the two-parameter form (`typeof + nameof`) are **valid syntaxes**; `nameof` is recommended for compile-time validation. The `fromField` parameter supports dotted paths such as `xx.xx` (multi-table dotted paths are parsed segment-by-segment by the source generator); failures emit diagnostic NCMAP005 including the failing segment name—see [§5.2](../reference/features.md) / [§18.3](limitations.md) for details.
+
+### 10.1 Basic Usage
 
 ```csharp
-// DTO 标注：UserDto 主源是 UserEntity，其他字段来自不同实体
+// DTO annotation: UserDto's primary source is UserEntity; other fields come from different entities
 [MapFrom(typeof(UserEntity))]
 public class UserDto
 {
@@ -23,29 +24,26 @@ public class UserDto
 }
 ```
 
-四类合成调用的可运行版本（演示类型对为订单/客户/产品三源，形态一致）：
+Four runnable composition-call variants (demonstrating the same pattern across three sources: Order/Customer/Product):
 
-[!code-csharp[合成调用（三源）](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
-[!code-csharp[带 Action 回调](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
-[!code-csharp[批量合成](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
-[!code-csharp[批量合成 + 回调](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeListWithAction)]
+[!code-csharp[Composition Call (Three Sources)](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+[!code-csharp[Composition with Action Callback](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+[!code-csharp[Batch Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
+[!code-csharp[Batch Composition + Callback](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeListWithAction)]
 
-### 10.2 规则
+### 10.2 Rules
 
-**源处理顺序（规则2）：**
+**Source Processing Order (Rule 2):**
 
-1. **主源按类型定位**：`[MapFrom(typeof(X))]` 声明的类型为主源——运行时按类型在数组中定位（**位置不限，不必位于数组首位**），恒第一个处理，负责创建 DTO
-2. **其余按数组顺序**：非主源按传入 `sources` 数组的原始顺序依次更新 DTO
-3. **后来者覆盖**：若主源与非主源映射了 DTO 的同一字段（非主源通过 `[MapProperty]` 声明），非主源的值覆盖主源的值
+1. **Primary source located by type**: The type declared via `[MapFrom(typeof(X))]` is the primary source — at runtime, it is located within the input array *by type* (**position is unrestricted; it need not be the first element**). It is always processed first and is responsible for creating the DTO instance.
+2. **Secondary sources follow array order**: Non-primary sources are processed in the exact order they appear in the `sources` array, sequentially updating the DTO.
+3. **Later sources override earlier ones**: If both the primary and a non-primary source map to the same DTO field (the latter via `[MapProperty]`), the non-primary source’s value overwrites the primary source’s value.
 
-其他规则：
+Additional rules:
 
-- 非主源仅映射标注了 `[MapProperty(typeof(该源类型), ...)]` 的字段；主源自动映射所有同名字段
-- 主源未找到时抛出异常（`MapConfigurationException`，消息明确指出缺少哪个主源类型）
-- 传入 `null` 的源被跳过，不影响其余源的处理顺序
-- **重复主源**：若多个源类型都声明为主源（重复 `[MapFrom]` 主源类型），运行时 `ComposeRuntime` 两遍扫描——第一个主源负责创建 DTO，后续重复主源对其执行 `Update`（覆盖式更新）；源生成器路径此前静默忽略重复主源，现已对齐为相同语义。
+- Non-primary sources only map fields explicitly annotated with `[MapProperty(typeof(ThatSourceType), ...)]`; the primary source automatically maps all fields with matching names.
+- If the primary source is missing, an exception (`MapConfigurationException`) is thrown, with a message clearly identifying which primary-source type is absent.
+- A `null` source is skipped silently and does not affect the processing order of other sources.
+- **Duplicate primary sources**: If multiple sources in the array are annotated as primary sources for the same type (i.e., duplicate `[MapFrom]` declarations), `ComposeRuntime` performs two passes — the *first* occurrence creates the DTO, while subsequent duplicates trigger `Update` (overwrite-style updates) on the already-created DTO. Previously, the source generator silently ignored duplicate primary sources; this behavior has now been aligned to match the runtime semantics.
 
-[!code-csharp[多源合成：主源可在任意位置，始终第一个处理](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
-
----
-
+[!code-csharp[Multi-source composition: Primary source may appear anywhere but is always processed first](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]

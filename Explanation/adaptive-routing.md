@@ -1,152 +1,148 @@
----
-wiki-id: explanation/adaptive-routing
-涉及诊断码:
-库版本: v1.0.0+
-更新时间: 2026-09-29
----
+# Adaptive Routing Mechanism
 
-# 自适应路由机制
+## Overview
 
-## 概述
+The user’s responsibility is singular: **declare mappings**, either via Fluent API chaining or by applying attributes on DTOs (see [Dual-Channel Architecture](./dual-channel.md)). Once declarations are complete, the actual execution path for each mapping request is automatically selected by the component at *compile time* and *runtime*, across several decision points — users need not write `if` statements to check environments, manually switch engines, or manually dispatch between “SQL projection” and “in-memory mapping” inside ORM queries.
 
-用户的工作只有一件事：**声明映射**（用 Fluent 链式声明，或在 DTO 上标注特性，见 [双通道架构](./dual-channel.md)）。声明完成之后，映射请求实际走哪条执行路径，全部由组件在编译期和运行时的**若干决策点自动选择**——用户不需要写 `if` 判断环境、不需要手动切换引擎、也不需要在 ORM 查询里手动分派"投影还是内存映射"。
-
-本篇是这些决策点的**总览图**：每个决策点判断什么、依据是什么、选出来的路径通向哪里。各决策点的实现细节分别在专篇展开，本篇不重复。
+This article provides a **high-level overview** of those decision points: what each one evaluates, what criteria it uses, and where each resulting path leads. Implementation details for individual decision points are covered in dedicated articles; they are not repeated here.
 
 ---
 
-## 1. 决策点总图
+## 1. Decision Point Summary Diagram
 
-一次映射请求从声明到执行，经过的自动选路点如下：
+A mapping request flows from declaration to execution through the following automatic routing points:
 
 ```mermaid
 flowchart TD
-    D[用户完成声明<br/>Fluent 或 Attribute 任一通道] --> C{编译期<br/>声明是否有效?}
-    C -- 互指/双声明冲突 --> X[拦截: 报诊断<br/>冲突对不出代码]
-    C -- 有效 --> G[编译期生成静态映射方法<br/>程序集加载时自动注册]
-    X --> B[运行时统一入口<br/>表达式树兜底]
-    G --> R{运行时: 调用入口是?}
-    R -- Mapper.Map / 扩展方法 --> H{生成器注册的委托命中?}
-    H -- 命中 --> A[执行生成代码<br/>零首次延迟]
-    H -- 未命中 --> E[表达式树引擎<br/>首次编译后缓存]
-    R -- ORM AsDto 投影 --> T{映射可翻译成 SQL?}
-    T -- 能 --> S[SQL 投影<br/>一条查询直出 DTO]
-    T -- 不能 --> F[自动降级<br/>SQL 查实体 + 内存映射]
-    R -- AOT / 裁剪部署 --> O[生成器路径为主<br/>运行时构建受动态代码约束]
+    D[User completes declaration<br/>via Fluent or Attribute channel] --> C{Compile-time:<br/>Is declaration valid?}
+    C -- Mutual reference / dual-declaration conflict --> X[Intercept: report diagnostic<br/>no generated code for conflicting pair]
+    C -- Valid --> G[Generate static mapping method at compile time<br/>auto-registered during assembly load]
+    X --> B[Runtime unified entry point<br/>fallback to expression tree engine]
+    G --> R{Runtime: which entry point is used?}
+    R -- Mapper.Map / extension method --> H{Does generator-registered delegate match this type pair?}
+    H -- Match --> A[Execute generated code<br/>zero first-call latency]
+    H -- No match --> E[Expression tree engine<br/>compiles & caches on first call]
+    R -- ORM AsDto projection --> T{Can mapping be translated to SQL?}
+    T -- Yes --> S[SQL projection<br/>single query yields DTO directly]
+    T -- No --> F[Automatic fallback<br/>query entity + in-memory mapping]
+    R -- AOT / trimmed deployment --> O[Generator path preferred<br/>runtime construction constrained by dynamic code support]
 ```
 
-全部决策点汇总：
+Summary of all decision points:
 
-| # | 决策点 | 判断依据 | 结果 | 详情 |
-|---|--------|---------|------|------|
-| 1 | 编译期：声明可生成性 | 声明是否互指/双声明（025 / F11 / F16） | 有效→生成并注册；冲突→不出代码，报诊断 | [双通道架构 §4](./dual-channel.md) |
-| 2 | 运行时：引擎选择 | 生成器注册的委托是否命中该类型对 | 命中→生成代码直调；未命中→表达式树首次编译后缓存 | [双引擎架构 §3](./dual-engine.md) |
-| 3 | ORM 投影：翻译能力 | 映射声明能否翻译成 SQL（特性可翻译性、构造器、嵌套深度等） | 能→SQL 投影；不能→自动降级二步执行 | [ORM 降级机制](./orm-degradation.md) |
-| 4 | 部署环境：动态代码可用性 | 目标环境是否支持运行时代码生成 | AOT/裁剪环境以生成器路径为主 | [AOT 部署](../how-to/aot/deployment.md) |
+| # | Decision Point | Evaluation Criteria | Outcome | Details |
+|---|----------------|---------------------|---------|---------|
+| 1 | Compile-time: Declaration Generability | Whether declaration contains mutual references or dual declarations (diagnostic codes 025 / F11 / F16) | Valid → generate & register; Conflict → no code generation, report diagnostic | [Dual-Channel Architecture §4](./dual-channel.md) |
+| 2 | Runtime: Engine Selection | Whether generator-registered delegate matches the source/target type pair | Match → execute compiled static method; No match → fall back to expression tree engine (compiled & cached on first call) | [Dual-Engine Architecture §3](./dual-engine.md) |
+| 3 | ORM Projection: Translatability | Whether mapping declaration can be translated into SQL (e.g., attribute translatability, constructor usage, nesting depth) | Yes → SQL projection; No → automatic two-step fallback | [ORM Fallback Mechanism](./orm-degradation.md) |
+| 4 | Deployment Environment: Dynamic Code Availability | Whether target environment supports runtime code generation | In AOT/trimmed environments, generator path is preferred | [AOT Deployment](../how-to/aot/deployment.md) |
 
-Dapper 集成没有决策点：SQL 完全由用户控制，无 SQL 侧投影能力，始终走内存映射全管道。
-
----
-
-## 2. 编译期：先拦冲突，再发代码
-
-源生成器处理声明时有两个出口：
-
-- **声明有效**：为每个类型对生成静态映射方法，并在程序集加载时自动注册到运行时缓存。此后所有运行时决策点都以"注册过了"为前提。
-- **声明冲突**（同一对互指、双通道双声明等）：该对**不出代码**、报编译期诊断。这样设计的考虑是"冲突的两条声明可能不一致，与其猜一个，不如让用户删到只剩一个"。不出代码不等于不可用——运行时统一入口仍会兜底（见下一节），但编译告警必须处理，否则得不到生成路径的性能与编译期检查。
+Dapper integration has *no decision points*: SQL is fully controlled by the user, with no SQL-side projection capability — it always follows the full in-memory mapping pipeline.
 
 ---
 
-## 3. 运行时：统一入口自动选引擎
+## 2. Compile-Time: Block Conflicts First, Then Emit Code
 
-`Mapper.Map<TSource, TTarget>` 是所有映射请求的统一入口。入口内部的选路规则很简单：
+The source generator processes declarations with two possible outcomes:
 
-1. 先查源生成器注册的委托——命中就执行编译期生成的静态方法，零首次延迟；
-2. 未命中（类型对运行时才出现、或临时不想声明）就交给表达式树引擎——首次调用把映射逻辑构建成表达式并编译成方法缓存，后续调用直接执行缓存结果。
-
-选路对调用方完全透明：调用方写的代码不因走哪个引擎而不同。扩展方法（`src.MapToXxxDto()`）与统一入口共用同一份生成代码，差异只是调用入口的写法。这条选路的性能含义与细节见 [双引擎架构 §3](./dual-engine.md)。
+- **Valid declaration**: Generates a static mapping method for each type pair and auto-registers it into the runtime cache during assembly load. All subsequent runtime decision points assume “registration succeeded.”
+- **Conflicting declaration** (e.g., mutual reference between types, or dual declarations via both Fluent and attributes): For that type pair, **no code is generated**, and a compile-time diagnostic is reported. This design reflects the principle: “When two conflicting declarations exist, it’s safer to require the user to resolve ambiguity than to guess arbitrarily.” Not generating code does *not* mean the mapping becomes unusable — the runtime unified entry point still serves as a fallback (see next section). However, the compile-time warning *must* be addressed; otherwise, you forfeit both the performance benefits and compile-time correctness checks of the generated path.
 
 ---
 
-## 4. ORM 投影：能翻译就翻译，翻译不动就降级
+## 3. Runtime: Unified Entry Point Automatically Selects Engine
 
-ORM 扩展包（FreeSql / EF Core）的 `AsDto` 投影是第二类自动选路：组件尝试把映射声明**翻译成 SQL**（让数据库直接吐出 DTO）；遇到 SQL 表达不了的能力（自定义转换器、脱敏、record 目标类型、嵌套过深等）时，**自动切换为二步执行**——先查实体，再在内存里用完整映射管道出 DTO。
+`Mapper.Map<TSource, TTarget>` serves as the single, unified entry point for all mapping requests. Its internal routing logic is simple:
 
-两个要点：
+1. First, check whether a delegate registered by the source generator matches the source/target type pair — if so, invoke the statically generated method directly, with zero first-call latency.
+2. If no match is found (e.g., the type pair appears only at runtime, or the user intentionally omitted a declaration), delegate to the expression tree engine — on the first call, it constructs and compiles the mapping logic as an expression tree and caches the resulting delegate; subsequent calls execute the cached delegate directly.
 
-- **降级不是失败**，是与投影对等的正常路径：特性全量生效、结果一致，代价只是多一次查询往返。
-- **Fluent 声明参与同一套判定**：纯可翻译声明恢复投影，含不可翻译能力的声明按声明分流强制降级——两条通道在投影场景同样共享判定逻辑，且有门禁防止判定漂移。
-
-触发条件全表、降级后的执行细节与避免建议见 [ORM 降级机制](./orm-degradation.md)；为什么对降级判定设门禁，见该文 §2.3 的双通道等价口径。
+This routing is completely transparent to callers: the same calling code works identically regardless of which engine handles the request. Extension methods (e.g., `src.MapToXxxDto()`) share the exact same generated code as the unified entry point — the only difference is syntactic sugar in how the call is written. Performance implications and implementation details of this routing are covered in [Dual-Engine Architecture §3](./dual-engine.md).
 
 ---
 
-## 5. 部署环境：AOT 与裁剪的约束
+## 4. ORM Projection: Translate If Possible, Otherwise Fall Back
 
-NativeAOT 或裁剪发布的程序不支持（或限制）运行时代码生成，表达式树路径在这类环境需要显式标注动态代码能力。因此：
+The `AsDto` projection provided by ORM integrations (FreeSql / EF Core) introduces a second category of automatic routing: the component attempts to **translate the mapping declaration into SQL**, enabling the database to return the DTO directly. When SQL cannot express certain capabilities (e.g., custom converters, data masking, `record` target types, excessive nesting depth), the component **automatically falls back to a two-step execution**: first query the entity, then apply the full mapping pipeline in memory to produce the DTO.
 
-- AOT 场景的推荐做法是**让类型对都走声明**（任一通道均可），使全部映射在编译期生成、运行时零动态代码；
-- 未声明的类型对在 AOT 下仍可工作，但需要按 [AOT 部署指南](../how-to/aot/deployment.md) 处理动态代码标注。
+Two key points:
 
-这仍是同一个路由模型：组件按环境能力选路，用户通过"是否声明"控制可选路径的范围。
+- **Fallback is not failure** — it is a first-class, semantically equivalent execution path: all declared features (attributes, conversions, etc.) remain fully active, and results are identical; the only cost is an extra round-trip to the database.
+- **Fluent declarations participate in the same evaluation logic**: purely translatable declarations restore SQL projection; declarations containing non-translatable features trigger mandatory fallback — both declaration channels share the *same* translation evaluation logic in projection scenarios, and include safeguards to prevent semantic drift between channels.
 
----
-
-## 6. 可观测性：自动选的路，看得见
-
-自动路由的前提是**每个决策都能被看见**：
-
-- **编译期**：诊断码直接出现在 IDE 错误列表（冲突拦截、声明错误），见 [诊断码体系模型](./semantics/diagnostics-model.md)。
-- **运行时投影**：开启 `MapTracer.GloballyEnabled = true` 后，降级查询输出带原因的日志行（如"属性 X 标注了 ConvertAttribute（需要降级）"），见 [ORM 降级机制 §3.2](./orm-degradation.md)。
-- **配置体检**：`Mapper.Validate()` 扫描全部声明类型对，把潜在问题在运行前集中暴露，见 [映射验证](./validation.md)。
+Full trigger conditions, post-fallback execution details, and mitigation guidance are covered in [ORM Fallback Mechanism](./orm-degradation.md); rationale for enforcing strict equivalence between channels in fallback evaluation is explained in §2.3 (“Dual-Channel Equivalence Contract”) of that document.
 
 ---
 
-## 7. 为什么"自动"而不是"用户指定"
+## 5. Deployment Environment: Constraints Imposed by AOT and Trimming
 
-| 方案 | 行为 | 取舍 |
-|------|------|------|
-| 用户显式指定路径（当前未采用） | 每次调用声明"用生成代码 / 用表达式树 / 用投影 / 用降级" | 调用方代码与执行细节耦合；换部署环境或换 ORM 要改调用代码 |
-| 组件自动路由（当前采用） | 用户只声明一次，组件按类型对、环境、翻译能力自动选路 | 调用方零感知；路径选择有固定规则且可观测 |
+NativeAOT or trimmed deployments either disallow or severely restrict runtime code generation. Consequently, the expression tree engine requires explicit opt-in for dynamic code capabilities in such environments. Therefore:
 
-自动路由的代价是"用户对实际路径的默认不知情"，因此可观测性（第 6 节）是这个设计的必要组成部分，而不是附加功能。**一套声明处处生效**——同一份映射配置，在普通调用、ORM 查询、AOT 部署下都由组件自动匹配到当前场景的最优可行路径。
+- In AOT scenarios, the recommended practice is to **declare *all* type pairs** (via either channel), ensuring all mappings are generated at compile time and incur zero runtime dynamic code.
+- Undeclared type pairs remain functional under AOT, but require explicit dynamic code annotations per the [AOT Deployment Guide](../how-to/aot/deployment.md).
 
----
-
-## 速查表
-
-| 概念 | 说明 |
-|------|------|
-| 自适应路由 | 声明完成后，组件在编译期/运行时的各决策点自动选择执行路径，调用方零感知 |
-| 决策点 1（编译期） | 声明冲突拦截（不出代码 + 诊断）；有效声明生成并自动注册 |
-| 决策点 2（运行时） | 生成器委托命中走生成代码，未命中走表达式树（首次编译后缓存） |
-| 决策点 3（ORM 投影） | 可翻译成 SQL 则投影，否则自动降级为"查实体 + 内存映射" |
-| 决策点 4（部署环境） | AOT/裁剪下以生成器路径为主，运行时构建受动态代码约束 |
-| 可观测性 | 编译期诊断码 + `MapTracer` 降级原因日志 + `Mapper.Validate()` 配置体检 |
-| 设计取舍 | 用"自动 + 可观测"换"调用方零感知、一套声明处处生效" |
+This remains the *same* routing model: the component selects paths based on environment capabilities, while users control the set of available paths simply by choosing whether or not to declare a given type pair.
 
 ---
 
-## 常见疑问
+## 6. Observability: Automatic Routes Must Be Visible
 
-**我怎么知道某次调用实际走了哪条路径？**
+The prerequisite for trustworthy automatic routing is that **every decision must be observable**:
 
-普通映射无需关心（两条引擎路径结果一致，仅性能特征不同）；投影场景开 `MapTracer` 即可看到是否降级及原因。
-
-**自动选路会不会"悄悄"变慢？**
-
-会变化的只有两处且均可观测：未声明类型对的首次调用（表达式树编译，一次性）；投影触发的降级（多一次查询，Trace 有日志行）。其余路径选择不引入额外开销。
-
-**能强制某次调用不走降级吗？**
-
-不能在调用侧强制——降级判定依据的是声明本身的翻译能力。想让投影生效，按 [ORM 降级机制 §4](./orm-degradation.md) 的建议调整声明（投影 DTO 保持纯属性、用普通类等）。
+- **Compile-time**: Diagnostic codes appear directly in the IDE error list (e.g., conflict interception, invalid declarations); see [Diagnostic Code System Model](./semantics/diagnostics-model.md).
+- **Runtime projection**: When `MapTracer.GloballyEnabled = true`, fallback queries emit log lines indicating the root cause (e.g., “Property X is annotated with `ConvertAttribute` (requires fallback)”), see [ORM Fallback Mechanism §3.2](./orm-degradation.md).
+- **Configuration health check**: `Mapper.Validate()` scans all declared type pairs and surfaces potential issues *before* runtime execution; see [Mapping Validation](./validation.md).
 
 ---
 
-## 相关文档
+## 7. Why “Automatic” Instead of “User-Specified”
 
-- [双通道架构](./dual-channel.md)：路由的输入——两条声明通道如何汇成一份生成代码
-- [双引擎架构](./dual-engine.md)：决策点 2 的引擎分工与性能特征
-- [ORM 降级机制](./orm-degradation.md)：决策点 3 的触发条件与降级后行为
-- [AOT 部署](../how-to/aot/deployment.md)：决策点 4 的部署约束与标注方法
-- [性能优化机制](./performance.md)：各路径的性能数据与优化建议
+| Approach | Behavior | Trade-off |
+|----------|----------|-----------|
+| User explicitly specifies path *(not adopted)* | Each call declares “use generated code / use expression tree / use projection / use fallback” | Tight coupling between caller code and execution details; changing deployment environment or ORM requires modifying call-site code |
+| Component automatically routes *(current approach)* | User declares once; component selects optimal path based on type pair, environment, and translatability | Caller remains entirely unaware; routing follows fixed, observable rules |
+
+The trade-off of automatic routing is that users are *not automatically aware* of the actual path taken. Therefore, observability (Section 6) is a *necessary part* of this design — not an optional add-on. **One declaration, everywhere effective**: The same mapping configuration automatically selects the best feasible path for ordinary calls, ORM queries, and AOT deployments.
+
+---
+
+## Quick Reference Table
+
+| Concept | Description |
+|---------|-------------|
+| Adaptive Routing | After declaration, the component automatically selects the execution path across compile-time and runtime decision points — fully transparent to callers |
+| Decision Point 1 (Compile-Time) | Intercept conflicting declarations (no code + diagnostics); generate & auto-register valid declarations |
+| Decision Point 2 (Runtime) | Hit generator-registered delegate → execute generated code; miss → expression tree engine (compiled & cached on first call) |
+| Decision Point 3 (ORM Projection) | Translatable to SQL → SQL projection; otherwise → automatic fallback to “query entity + in-memory mapping” |
+| Decision Point 4 (Deployment Environment) | Prefer generator path under AOT/trimming; runtime construction constrained by dynamic code availability |
+| Observability | Compile-time diagnostics + `MapTracer` fallback reason logs + `Mapper.Validate()` configuration health check |
+| Design Trade-off | Exchange “automatic + observable” for “caller transparency” and “one declaration, everywhere effective” |
+
+---
+
+## Frequently Asked Questions
+
+**How do I know which path a given call actually took?**
+
+For ordinary mappings, it rarely matters (both engines yield identical results — only performance characteristics differ); for projections, enable `MapTracer` to see whether fallback occurred and why.
+
+**Could automatic routing “silently” slow down?**
+
+Only two cases introduce observable overhead — both fully observable:  
+- First call for an undeclared type pair (expression tree compilation — one-time cost);  
+- Projection fallback (extra database round-trip — logged by `MapTracer`).  
+All other routing decisions incur zero additional overhead.
+
+**Can I force a call to skip fallback?**
+
+No — fallback is determined solely by the *translatability of the declaration itself*. To enable SQL projection, adjust your declaration per recommendations in [ORM Fallback Mechanism §4](./orm-degradation.md) (e.g., keep projection DTOs as pure property bags, prefer regular classes over `record`s, etc.).
+
+---
+
+## Related Documentation
+
+- [Dual-Channel Architecture](./dual-channel.md): Input to routing — how two declaration channels converge into one set of generated code  
+- [Dual-Engine Architecture](./dual-engine.md): Responsibilities and performance characteristics of Decision Point 2  
+- [ORM Fallback Mechanism](./orm-degradation.md): Trigger conditions and post-fallback behavior for Decision Point 3  
+- [AOT Deployment](../how-to/aot/deployment.md): Deployment constraints and annotation requirements for Decision Point 4  
+- [Performance Optimization Mechanisms](./performance.md): Performance metrics and optimization guidance for all paths

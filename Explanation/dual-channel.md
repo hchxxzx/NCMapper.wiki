@@ -1,44 +1,41 @@
----
-wiki-id: explanation/dual-channel
-涉及诊断码: NCMAP_F11、NCMAP_F16、NCMAP_F39、NCMAP_F15、NCMAP025
-库版本: v1.0.0+
-更新时间: 2026-09-29
----
+# Dual-Channel Architecture Principles
 
-# 双通道架构原理
+## Overview
 
-## 概述
+NCMapper provides two distinct channels for declaring type mappings:
 
-NCMapper 提供两条声明映射的通道：
+- **Fluent Channel** (Primary Path): An independent configuration class is annotated with `[MapperConfig]`, and mappings are declared using a fluent, method-chaining API.  
+- **Attribute Channel** (Secondary Path): The `[MapFrom]` family of attributes is applied directly onto DTO classes.
 
-- **Fluent 通道**（第一主线）：在一个独立的配置类上标注 `[MapperConfig]`，用链式方法声明映射。
-- **Attribute 通道**（第二体系）：把 `[MapFrom]` 族特性直接标注在 DTO 类上。
+Both channels declare the *same conceptual mapping* — “how to convert from a source type to a target type” — and ultimately execute through the *same runtime code path*. This article explains:  
+- Why two channels exist;  
+- How both channels share identical semantics;  
+- Why dual declaration for the same type pair is prohibited;  
+- How declarations from both channels are unified into a single generated code artifact at compile time.
 
-两条通道声明的是同一件事（"源类型怎么变成目标类型"），最终也走同一套执行代码。本篇解释为什么要有两条通道、两条通道如何共享同一套语义、同一对为什么禁止双声明、以及声明在编译期如何汇成一份生成代码。
-
-引擎层面（源生成器与表达式树）的分工见 [双引擎架构](./dual-engine.md)；两通道 API 的逐项对照与选型表见 [Fluent 与 Attribute 双 API 面对照](../reference/api-comparison.md)——本篇聚焦架构原理，不重复对照表。
+For engine-level responsibilities (source generator vs. expression tree), see [Dual-Engine Architecture](./dual-engine.md). For a detailed side-by-side comparison and selection guide between Fluent and Attribute APIs, see [Fluent vs. Attribute API Comparison](../reference/api-comparison.md). This article focuses exclusively on architectural principles — it does *not* duplicate the comparison table.
 
 ---
 
-## 1. 为什么有两条通道
+## 1. Why Two Channels?
 
-一条通道解决不了两类用户的同时诉求：
+A single channel cannot simultaneously satisfy two distinct user needs:
 
-| 诉求 | Fluent 通道 | Attribute 通道 |
-|------|:---:|:---:|
-| DTO 类保持干净，不掺映射标注 | 能（映射意图写在独立配置类里） | 不能（特性标在 DTO 上） |
-| 打开 DTO 就能看到映射关系 | 不能（要翻到配置类） | 能（所见即所得） |
-| 链式顺序依赖、同链多终端组合 | 能 | 不能 |
-| 构造器形参绑定（MapCtorParam） | 能（Fluent 独有） | 无特性侧形态 |
-| 团队习惯"类上标注"的声明风格 | 不习惯 | 习惯 |
+| Requirement | Fluent Channel | Attribute Channel |
+|-------------|:---:|:---:|
+| Keep DTO classes clean — no mapping annotations | ✅ (mapping intent lives in a separate config class) | ❌ (attributes reside directly on the DTO) |
+| See all mapping relationships by opening the DTO | ❌ (must navigate to the config class) | ✅ (WYSIWYG) |
+| Support chain-order dependency & multi-terminal composition within one chain | ✅ | ❌ |
+| Constructor parameter binding (`MapCtorParam`) | ✅ (Fluent-only feature) | ❌ (no attribute equivalent) |
+| Team preference for “annotate-on-class” style | ❌ (not idiomatic) | ✅ (idiomatic) |
 
-设计结论不是二选一，而是**两条通道并存、语义等价**：用户按声明位置偏好选择，不同类型对之间可以自由混用两条通道；只有同一个类型对被两条通道同时声明时才禁止（见第 4 节）。
+The design conclusion is *not* “choose one”, but rather: **both channels coexist and are semantically equivalent**. Users select based on *where they prefer to declare mappings*, and different type pairs may freely mix both channels. Dual declaration is only prohibited when *the exact same type pair* is declared via both channels (see Section 4).
 
 ---
 
-## 2. 两条通道长什么样
+## 2. What Do the Two Channels Look Like?
 
-### 2.1 Attribute 通道：DTO 自描述
+### 2.1 Attribute Channel: Self-Describing DTOs
 
 ```csharp
 [MapFrom(typeof(UserEntity))]
@@ -50,9 +47,9 @@ public class UserDto
 }
 ```
 
-`[MapFrom]` 标在 DTO 类上，属性级特性（`[MapProperty]`、`[Convert]`、`[Mask]` 等）跟着属性走。优点是"打开类就看到全部映射关系"，缺点是 DTO 类被映射标注"污染"。
+`[MapFrom]` is applied to the DTO class itself; property-level attributes (`[MapProperty]`, `[Convert]`, `[Mask]`, etc.) follow their respective properties. Advantage: All mapping relationships are immediately visible upon opening the class. Disadvantage: DTO classes become “polluted” with mapping concerns.
 
-### 2.2 Fluent 通道：配置类集中声明
+### 2.2 Fluent Channel: Centralized Configuration Classes
 
 ```csharp
 [MapperConfig]
@@ -67,42 +64,53 @@ public class UserMapper
 }
 ```
 
-`[MapperConfig]` 标在一个独立配置类上（方法名任意，方法签名必须是 `static void Xxx(FluentMappingConfig cfg)`），映射意图全部写在方法体的链式调用里。DTO 类一个特性都不用加。类里没有任何匹配签名的方法时会触发 `NCMAP_F15` 提示。
+`[MapperConfig]` decorates an independent configuration class (method name is arbitrary, but signature *must* be `static void Xxx(FluentMappingConfig cfg)`). All mapping intent is expressed inside the method body using fluent chaining. DTO classes require *zero* attributes. If no method matching this signature exists in the class, diagnostic `NCMAP_F15` is triggered.
 
-入口约定定义位置：`MapperConfigAttribute.cs`（特性定义）、`FluentMappingConfig.cs`（链式配置对象）。
-
----
-
-## 3. 语义共享层：一套规则，两个入口
-
-两条通道不是两套独立实现。编译期，源生成器把两条通道的声明**统一翻译成同一份内部映射清单**（内部类型 `MappingSnapshot`，记录"哪个类型对、每个属性从哪来、怎么转换、怎么忽略"）。从这一步起，生成代码只认清单、不认声明来自哪条通道。
-
-因此：
-
-- 属性匹配、类型转换、忽略规则、嵌套处理等核心语义由两通道**共享同一套实现**（语义单点同源，详见语义三篇：[映射规则](./semantics/mapping-rules.md)、[双向方向语义](./semantics/direction-semantics.md)、[诊断码体系模型](./semantics/diagnostics-model.md)）
-- 两条通道为同一类型对生成**完全相同**的映射方法（正向 6 形态 + 反向 4 形态派生、深拷贝、运行时注册），运行时行为零差异
-- 等价能力逐项对齐（Fluent 的 `.Convert` 对特性侧 `[Convert]`、`.Ignore` 对 `[MapIgnore]` 等，等价对编号 A-xx），对齐关系由测试与机械面门禁逐行锁定，防止两条通道的语义随版本漂移
+Entry-point conventions are defined in:  
+- `MapperConfigAttribute.cs` (attribute definition)  
+- `FluentMappingConfig.cs` (fluent configuration object)
 
 ---
 
-## 4. 编译期汇流与互斥规则
+## 3. Semantic Sharing Layer: One Rule Set, Two Entry Points
 
-两条通道的提取产物在源生成器内部有一个**合并点**（内部实现为双通道合并仲裁器 `DualDriverArbiter`）：按"源类型 + 目标类型"的键值把两边的声明合到一张清单里，再交给代码生成。合并时执行一组互斥检查——**同一件事被声明两次且说法可能不一致时，宁可不出代码也不猜**。
+The two channels are *not* implemented independently. At compile time, the source generator translates declarations from *both* channels into a **single internal mapping manifest** (internal type `MappingSnapshot`), which records:  
+- Which source/target type pair is mapped;  
+- Where each target property originates;  
+- How conversion is performed;  
+- Which members are ignored or masked.
 
-### 4.1 四条互斥/冲突规则
+From this point onward, generated code consumes *only the manifest* — it is agnostic to which channel produced the original declaration.
 
-| 诊断码 | 场景 | 处置 |
-|--------|------|------|
-| `NCMAP_F11` | 同一类型对被**两条通道同时声明**（跨通道双声明） | 两个声明位置各报一条（消息互相指出对方在哪），两侧声明都不生成；运行时由统一入口的表达式树兜底 |
-| `NCMAP025` | **同通道内**双向互指（A 声明映射到 B、B 又声明映射到 A，如 `A [MapFrom(B)]` 且 `B [MapFrom(A)]`） | Error 级诊断、该对不生成；运行时按名匹配兜底，删除一侧声明可恢复生成 |
-| `NCMAP_F16` | Fluent 通道**内部**同一类型对重复声明（如两个配置类都写了 `For<A, B>()`） | 每处声明各报一条（消息列出全部冲突方），全部不生成 |
-| `NCMAP_F39` | 同一类型对的生命周期钩子跨通道同类冲突（两侧都声明 Before 或都声明 After，且不是同一方法） | 两个位置各报一条，指明两侧方法名 |
+Therefore:
 
-注意 `NCMAP_F11` 与 `NCMAP025` 的分工：**F11 管跨通道**（Fluent 与 Attribute 抢同一对），**025 管同通道内的双向互指**。类型对按无序判定——`For<A, B>()` 之后声明 `For<B, A>()` 同样算同一对。
+- Core semantics — including property matching, type conversion, ignore rules, and nested handling — are **shared identically** across both channels (semantic singularity, see the three semantic guides: [Mapping Rules](./semantics/mapping-rules.md), [Bidirectional Direction Semantics](./semantics/direction-semantics.md), and [Diagnostic Code System Model](./semantics/diagnostics-model.md));  
+- For any given type pair, both channels generate **identical mapping methods**, covering all six forward forms + four reverse forms (derived), deep copy, and runtime registration — with *zero runtime behavioral difference*;  
+- Feature equivalence is rigorously aligned item-by-item (e.g., Fluent `.Convert()` ↔ Attribute `[Convert]`, `.Ignore()` ↔ `[MapIgnore]`, etc.; equivalence IDs A-xx). These alignments are enforced line-by-line via automated tests and mechanical gatekeeping to prevent semantic drift across versions.
 
-### 4.2 模式并存是默认
+---
 
-互斥只针对"同一类型对"。不同类型对之间，两条通道随便混用：
+## 4. Compile-Time Merging and Mutual Exclusion Rules
+
+The outputs of both channels converge at a **merge point** inside the source generator (internally implemented as the `DualDriverArbiter`). Declarations are grouped by key `(sourceType, targetType)` into a unified manifest before code generation. During merging, a set of mutual exclusion checks is enforced — **if the same mapping is declared twice with potentially conflicting intent, the generator refuses to guess and emits no code**.
+
+### 4.1 Four Mutual Exclusion / Conflict Rules
+
+| Diagnostic Code | Scenario | Resolution |
+|-----------------|----------|------------|
+| `NCMAP_F11` | The *same type pair* is declared via **both channels** (cross-channel dual declaration) | Each declaration location reports one diagnostic (messages cross-reference each other); *neither* declaration generates code. Runtime falls back to the universal expression-tree engine. |
+| `NCMAP025` | **Within the same channel**, bidirectional mutual reference (e.g., `A [MapFrom(B)]` *and* `B [MapFrom(A)]`) | Error-level diagnostic; *no code generated* for that pair. Runtime falls back to name-based matching. Removing one declaration restores code generation. |
+| `NCMAP_F16` | **Within the Fluent channel**, duplicate declaration of the same type pair (e.g., two config classes both contain `For<A, B>()`) | Each occurrence reports one diagnostic (message lists all conflicting locations); *none* generate code. |
+| `NCMAP_F39` | Lifecycle hooks (e.g., `Before`/`After`) for the *same type pair* conflict *across channels*: both sides declare `Before`, or both declare `After`, using *different methods* | Each location reports one diagnostic, naming the conflicting method. |
+
+Note the division of labor between `NCMAP_F11` and `NCMAP025`:  
+- `F11` governs **cross-channel conflicts** (Fluent vs. Attribute competing for the same type pair);  
+- `025` governs **intra-channel bidirectional mutual references**.  
+Type pairs are compared *unordered*: `For<A, B>()` followed by `For<B, A>()` is treated as the *same pair*.
+
+### 4.2 Coexistence Is the Default
+
+Mutual exclusion applies *only* to the *same type pair*. For *different* type pairs, mixing channels is unrestricted and encouraged:
 
 ```csharp
 [MapperConfig]
@@ -110,85 +118,86 @@ public class OrderMapper
 {
     public static void Configure(FluentMappingConfig cfg)
     {
-        cfg.For<OrderEntity, OrderDto>()...;   // 订单走 Fluent
+        cfg.For<OrderEntity, OrderDto>()...;   // Orders use Fluent
     }
 }
 
-[MapFrom(typeof(ProductEntity))]              // 商品走 Attribute
+[MapFrom(typeof(ProductEntity))]              // Products use Attribute
 public class ProductDto { ... }
 ```
 
-这是设计推荐的常态：按"这个映射需要什么能力、团队把映射写在哪里更顺手"逐对选择，互不影响。
+This is the recommended pattern: choose per-type-pair based on required capabilities and team workflow preferences — with zero interference.
 
-### 4.3 显式声明优先于自动合成
+### 4.3 Explicit Declarations Override Auto-Synthesis
 
-启用多态子类型映射（`MapSubclass`）时，源生成器会为子类对**自动合成**声明。合成遵循"显式优先"：子类对若已有任一通道的显式声明，以显式为准，自动合成让位且不报冲突——合成的意义只是补空白，不是抢地盘。
-
----
-
-## 5. 诊断码分域
-
-两条通道的诊断码分两个号段，从码号就能看出声明写在哪一侧：
-
-| 号段 | 归属 | 示例 |
-|------|------|------|
-| `NCMAP0xx`（三位数字） | Attribute 通道（标在 DTO 类上的特性） | NCMAP025 互指声明、NCMAP033 反向转换器不消费 |
-| `NCMAP_Fxx`（F 前缀） | Fluent 通道（写在配置类里的链式声明） | NCMAP_F11 双通道冲突、NCMAP_F16 通道内重复、NCMAP_F15 配置类无有效方法 |
-
-跨通道问题（F11、F39）归入 Fluent 号段，因为修复动作通常落在"两侧之一删声明"，Fluent 侧的诊断流负责牵头报出。全族索引见 [Fluent 编译期诊断](../how-to/fluent/basics.md#编译期诊断ncmap_f-系列全族索引)与 [诊断规则](../diagnostics/rules.md)。
+When polymorphic subtype mapping (`MapSubclass`) is enabled, the source generator *automatically synthesizes* declarations for derived type pairs. Synthesis follows **explicit-over-implicit priority**: if *any* channel has an explicit declaration for a subtype pair, synthesis yields and produces *no conflict*. Synthesis exists solely to fill gaps — not to compete.
 
 ---
 
-## 6. 能力差异面
+## 5. Diagnostic Code Domain Partitioning
 
-语义等价不等于能力完全一一对应。少数能力只在一侧存在：
+Diagnostic codes are partitioned into two number ranges — the code itself reveals which channel the declaration resides in:
 
-- **Fluent 独有**：构造器形参绑定（`.MapCtorParam`）、链式顺序依赖（同链多终端按书写顺序生效）、条件守卫 `.MapWhen` 的内联 lambda 写法（直接在调用处写判断条件，不用先定义命名方法）
-- **Attribute 侧保留**：实体侧（非 DTO 侧）的 `[ConvertBack]` 反向转换器——这类表达在特性侧有原生形态，不强求翻成 Fluent
+| Range | Channel | Example |
+|-------|---------|---------|
+| `NCMAP0xx` (three-digit) | Attribute Channel (attributes applied to DTO classes) | `NCMAP025`: bidirectional mutual reference; `NCMAP033`: reverse converter not consumed |
+| `NCMAP_Fxx` (F-prefixed) | Fluent Channel (fluent declarations inside config classes) | `NCMAP_F11`: cross-channel conflict; `NCMAP_F16`: intra-Fluent duplication; `NCMAP_F15`: config class lacks valid method |
 
-完整等价关系与差异逐行对照见 [双 API 面对照 §2](../reference/api-comparison.md)；新增能力默认先进 Fluent 主线，再按等价对机制回补特性侧。
-
----
-
-## 速查表
-
-| 概念 | 说明 |
-|------|------|
-| 双通道 | Fluent 通道（`[MapperConfig]` 配置类 + 链式声明，第一主线）与 Attribute 通道（`[MapFrom]` 标在 DTO 上，第二体系） |
-| 语义共享 | 两通道声明统一翻译成同一份内部映射清单，匹配/转换/忽略/嵌套语义单点同源，生成代码完全相同 |
-| 汇流点 | 源生成器内部按"源类型 + 目标类型"键值合并两通道声明，合并时执行互斥检查 |
-| 同对双声明 | `NCMAP_F11`：两个位置各报一条、两侧不生成、运行时表达式树兜底 |
-| 同通道互指 | `NCMAP025`：双向声明 Error 级拦截；`NCMAP_F16`：Fluent 通道内同对重复 |
-| 模式并存 | 不同类型对可自由混用两通道，互不影响 |
-| 诊断分域 | `NCMAP0xx` = Attribute 侧；`NCMAP_Fxx` = Fluent 侧 |
+Cross-channel diagnostics (`F11`, `F39`) belong to the Fluent range because resolution typically involves deleting *one* declaration — and the Fluent diagnostic pipeline takes responsibility for surfacing these issues first. Full family index: [Fluent Compile-Time Diagnostics](../how-to/fluent/basics.md#compile-time-diagnostics-ncmap_f-series-full-index) and [Diagnostic Rules](../diagnostics/rules.md).
 
 ---
 
-## 常见疑问
+## 6. Capability Divergence Surface
 
-**两条通道会各自生成一份映射方法吗？**
+Semantic equivalence does *not* imply full capability parity. A few features exist exclusively on one side:
 
-不会。汇流点合并后只按类型对生成一份；同对双声明时两侧都不生成（F11 拦截），不会出现重复方法。
+- **Fluent-only**:  
+  - Constructor parameter binding (`.MapCtorParam`)  
+  - Chain-order dependency (multi-terminal composition respects declaration order within a single chain)  
+  - Inline lambda guards for `.MapWhen` (write condition logic directly at call site, no need to define named methods)  
 
-**混用两条通道会互相干扰吗？**
+- **Attribute-retained**:  
+  - Reverse converters (`[ConvertBack]`) on *entity side* (non-DTO side) — natively supported in attributes; no forced Fluent counterpart required.
 
-不同类型对之间完全隔离，混用是设计推荐用法。会出问题的只有"同一类型对被两边都声明"这一种，编译期就会报 `NCMAP_F11`，不会带病运行。
-
-**同一对双声明了，运行时还能映射吗？**
-
-能，但走的是通用兜底路径（表达式树引擎），且编译告警必须处理——因为两条声明可能不一致，兜底结果不保证与任一声明相符。正确做法是删掉一侧声明。
-
-**为什么新增能力默认先进 Fluent？**
-
-Fluent 是第一主线：配置类集中声明便于表达链式顺序等复杂意图，且不侵入 DTO。能力在 Fluent 侧稳定后，再按等价对机制回补特性侧形态，保证两条通道逐步对齐。
+Full equivalence mapping and divergence details are documented in [Dual API Comparison §2](../reference/api-comparison.md). New capabilities are introduced first in the Fluent channel by default, then back-ported to the Attribute channel via equivalence-mapping mechanisms to ensure gradual alignment.
 
 ---
 
-## 相关文档
+## Quick Reference Table
 
-- [双引擎架构](./dual-engine.md)：声明汇成生成代码后，源生成器与表达式树两个引擎如何分工
-- [自适应路由机制](./adaptive-routing.md)：声明完成后组件如何在各决策点自动选路
-- [Fluent 与 Attribute 双 API 面对照](../reference/api-comparison.md)：两通道逐项等价对照与选型表（唯一对照页）
-- [Fluent 基础（链式声明入口）](../how-to/fluent/basics.md)：Fluent 通道操作指南与 F 族诊断全索引
-- [Attribute 基础映射](../how-to/declarative/basics.md)：Attribute 通道操作指南
-- [映射规则（语义）](./semantics/mapping-rules.md)：两通道共享的语义单点
+| Concept | Description |
+|---------|-------------|
+| **Dual Channel** | Fluent Channel (`[MapperConfig]` config class + fluent declarations, primary path) and Attribute Channel (`[MapFrom]` on DTOs, secondary path) |
+| **Semantic Sharing** | Both channels are compiled into a *single internal mapping manifest*; matching, conversion, ignore, and nesting semantics are unified and source-identical; generated code is byte-for-byte identical |
+| **Merge Point** | Inside the source generator, declarations are merged by key `(sourceType, targetType)`; mutual exclusion checks run during merge |
+| **Same-Pair Dual Declaration** | `NCMAP_F11`: each location reports one diagnostic; neither generates code; runtime falls back to expression-tree engine |
+| **Intra-Channel Mutual Reference** | `NCMAP025`: bidirectional error-level block; `NCMAP_F16`: Fluent-side duplicate declaration |
+| **Pattern Coexistence** | Different type pairs may freely mix channels — fully isolated and officially recommended |
+| **Diagnostic Domain** | `NCMAP0xx` = Attribute side; `NCMAP_Fxx` = Fluent side |
+
+---
+
+## Frequently Asked Questions
+
+**Do both channels generate separate mapping methods?**  
+No. After merging at the merge point, *exactly one* mapping method is generated per type pair. When dual-declared, *neither* generates (blocked by `F11`), so no duplicate methods ever appear.
+
+**Does mixing channels cause interference?**  
+No — different type pairs are fully isolated. Mixing is the *recommended usage pattern*. Only *one* scenario causes failure: dual declaration of the *exact same type pair*, which triggers `NCMAP_F11` at compile time — preventing faulty runtime behavior.
+
+**If a type pair is dual-declared, can it still map at runtime?**  
+Yes — but only via the generic fallback path (expression-tree engine), and *only after emitting a mandatory diagnostic*. Because the two declarations may conflict, the fallback result is *not guaranteed* to match either declaration. The correct fix is to delete one declaration.
+
+**Why are new capabilities introduced in Fluent first?**  
+Fluent is the primary path: centralized configuration enables complex intent (e.g., chain ordering) without polluting DTOs. Once stabilized in Fluent, features are systematically back-ported to the Attribute channel via equivalence-mapping — ensuring progressive, reliable alignment.
+
+---
+
+## Related Documentation
+
+- [Dual-Engine Architecture](./dual-engine.md): How the source generator and expression-tree engines divide responsibilities *after* declarations are unified into generated code  
+- [Adaptive Routing Mechanism](./adaptive-routing.md): How components automatically select execution paths at decision points after declaration  
+- [Fluent vs. Attribute API Comparison](../reference/api-comparison.md): Side-by-side equivalence mapping and selection guide (the *only* authoritative comparison page)  
+- [Fluent Basics (Fluent Declaration Entry Point)](../how-to/fluent/basics.md): Fluent channel usage guide and full `F`-series diagnostic index  
+- [Declarative (Attribute) Basic Mapping](../how-to/declarative/basics.md): Attribute channel usage guide  
+- [Mapping Rules (Semantics)](./semantics/mapping-rules.md): The shared semantic single source of truth for both channels

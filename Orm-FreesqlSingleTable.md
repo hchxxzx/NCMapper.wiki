@@ -1,27 +1,20 @@
----
-wiki-id: how-to/orm/freesql-single-table
-涉及诊断码: NCMAP017, NCMAP018
-库版本: v1.0.0+
-更新时间: 2026-09-15
----
+# FreeSql Projection (I): Single-Table AsDto
 
-# FreeSql 投影（一）：单表 AsDto
+## Overview
 
-## 概述
+NCMapper integrates with FreeSql and enables SQL projection mapping via `.ToList<TDto>()` after `ISelect<T>.AsDto()`. The generated SQL selects only the columns required by the DTO—never `SELECT *`—reducing network transfer volume and memory consumption.
 
-NCMapper 集成 FreeSql，在 `ISelect<T>.AsDto()` 后通过 `.ToList<TDto>()` 完成 SQL 投影映射。SQL 仅 SELECT DTO 需要的列，不做 `SELECT *`，减少网络传输和内存占用。
-
-核心 API：`fsql.Select<T>().Where(...).AsDto().ToList<TDto>()`
+Core API: `fsql.Select<T>().Where(...).AsDto().ToList<TDto>()`
 
 ---
 
-## 1. 基本用法
+## 1. Basic Usage
 
-### 用法
+### Usage
 
-[!code-csharp[FreeSql 单表投影（using 与 AsDto 基础）](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+[!code-csharp[FreeSql Single-Table Projection (using and basic AsDto)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
 
-生成的 SQL（仅 SELECT DTO 需要的列）：
+Generated SQL (selects only DTO-required columns):
 
 ```sql
 SELECT a.Id, a.Name, a.Age, a.Email
@@ -30,99 +23,99 @@ WHERE a.Age > 20
 ORDER BY a.Age
 ```
 
-**要点**：
+**Key points**:
 
-- `AsDto()` 是终端算子的入口，后续链 `.ToList<TDto>()`、`.First<TDto>()`、`.ToPagedList<TDto>()` 等
-- SQL 投影列由 DTO 属性自动推导（忽略 DTO 不需要的列）
-- `AsDto()` 前可正常使用 FreeSql 所有查询操作符（Where/OrderBy/Skip/Take/WhereIf 等）
-- 需引入命名空间 `NCMapper.FreeSql`
+- `AsDto()` is the entry point for terminal operators; subsequent calls include `.ToList<TDto>()`, `.First<TDto>()`, `.ToPagedList<TDto>()`, etc.
+- SQL projection columns are automatically inferred from DTO properties (columns not represented in the DTO are omitted).
+- All standard FreeSql query operators (`Where`, `OrderBy`, `Skip`, `Take`, `WhereIf`, etc.) may be used freely before `AsDto()`.
+- Namespace `NCMapper.FreeSql` must be imported.
 
-> **相关 API**：`AsDto()` 的返回类型为 `FreeSqlDtoSelector<TSource>`（后续 `ToList`/`First`/`ToPagedList` 等终端方法均宿主于它）（源码锚：NCMapperFreeSqlExtensions.cs:58）。
+> **Related API**: `AsDto()` returns `FreeSqlDtoSelector<TSource>` (all terminal methods such as `ToList`, `First`, and `ToPagedList` are hosted on this type) (source anchor: NCMapperFreeSqlExtensions.cs:58).
 
 ---
 
-## 2. 终端方法
+## 2. Terminal Methods
 
-`AsDto()` 后可链式调用以下终端方法：
+The following terminal methods can be chained after `AsDto()`:
 
-| 方法 | 说明 | 返回类型 |
+| Method | Description | Return Type |
 |---|---|---|
-| `.ToList<TDto>()` | 返回全部匹配行 | `List<TDto>` |
-| `.First<TDto>()` | 取第一条，空则默认值 | `TDto` |
-| `.FirstOrDefault<TDto>()` | 第一条或默认值 | `TDto?` |
-| `.ToPagedList<TDto>(page, size)` | SQL 级分页 | `PagedList<TDto>` |
-| `.ToChunkDto<TDto>(size, action)` | 分批回调读取 | `void` |
-| `.ToDictionary<TDto>(keySelector)` | 字典 | `Dictionary<TKey, TDto>` |
-| `.ToListAsync<TDto>()` | 异步列表 | `Task<List<TDto>>` |
-| `.ToDictionaryAsync<TKey, TDto>()` | 异步字典 | `Task<Dictionary<TKey, TDto>>` |
+| `.ToList<TDto>()` | Returns all matching rows | `List<TDto>` |
+| `.First<TDto>()` | Returns the first row; returns default value if empty | `TDto` |
+| `.FirstOrDefault<TDto>()` | Returns the first row or default value | `TDto?` |
+| `.ToPagedList<TDto>(page, size)` | Database-level pagination | `PagedList<TDto>` |
+| `.ToChunkDto<TDto>(size, action)` | Callback-based batch reading | `void` |
+| `.ToDictionary<TDto>(keySelector)` | Builds dictionary | `Dictionary<TKey, TDto>` |
+| `.ToListAsync<TDto>()` | Asynchronous list | `Task<List<TDto>>` |
+| `.ToDictionaryAsync<TKey, TDto>()` | Asynchronous dictionary | `Task<Dictionary<TKey, TDto>>` |
 
-### 分页示例
+### Pagination Example
 
-[!code-csharp[FreeSql 分页 ToPagedList（SQL 级分页）](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTablePaged)]
+[!code-csharp[FreeSql Pagination with ToPagedList (Database-Level Pagination)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTablePaged)]
 
-### 分批读取示例
+### Batch Reading Example
 
-[!code-csharp[FreeSql 单表分批读取 ToChunkDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
+[!code-csharp[FreeSql Single-Table Batch Reading with ToChunkDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
 
 ---
 
-## 3. 投影路径与降级路径
+## 3. Projection Path vs. Fallback Path
 
-NCMapper FreeSql 集成有两条执行路径：
+NCMapper’s FreeSql integration follows two execution paths:
 
-### 3.1 投影路径（SQL 侧表达式树）
+### 3.1 Projection Path (SQL-Side Expression Tree)
 
-当 DTO 的所有字段都能在 SQL 侧完成映射时，走投影路径：
-
-```
-ISelect<T>.AsDto().ToList<TDto>()
-    → 构建SQL侧表达式树（Select(expr)）
-    → FreeSql 翻译为 SQL（仅 SELECT 需要的列）
-    → 数据库执行 SQL
-    → 结果集直接映射到 TDto
-```
-
-特点：
-- SQL 侧完成列裁剪，不传输多余数据
-- 性能最优（数据库引擎完成投影）
-- 导航属性自动 LEFT JOIN（自动 Include）
-
-### 3.2 降级路径（SQL 查全量 → 内存映射）
-
-当 DTO 的某些字段无法在 SQL 侧完成映射时（如需要运行时计算、Convert 等），自动降级：
+When all DTO fields can be mapped entirely on the SQL side, the projection path is taken:
 
 ```
 ISelect<T>.AsDto().ToList<TDto>()
-    → 检测到不可投影的字段
-    → 降级：SQL 查全量（SELECT *）
-    → 内存侧调用 Mapper.MapList / Mapper.Compose
-    → 返回 DTO 列表
+    → Builds SQL-side expression tree (Select(expr))
+    → FreeSql translates to SQL (selecting only required columns)
+    → Database executes SQL
+    → Result set maps directly to TDto
 ```
 
-特点：
-- 降级路径自动触发，无需用户干预
-- 降级路径自动 Include 导航属性（与投影路径一致，避免 N+1；原“不自动 Include”表述已订正）
-- 两条路径的 PostMap 行为一致
+Characteristics:
+- Column pruning occurs at the SQL level — no extraneous data transferred.
+- Best performance (projection performed by database engine).
+- Navigation properties are automatically LEFT JOINed (automatic `Include`).
 
-> **降级路径的 Include 行为**：降级路径同样自动 Include 导航属性（FreeSql 侧经 IncludeByPropertyName / EFCore 侧经导航收集器自动追加），无需手动 `.Include()`；`[MapNoAutoInclude]` 可排除指定导航属性。
+### 3.2 Fallback Path (Full Load → In-Memory Mapping)
+
+When certain DTO fields cannot be projected on the SQL side (e.g., runtime computation, `Convert`, etc.), automatic fallback occurs:
+
+```
+ISelect<T>.AsDto().ToList<TDto>()
+    → Detects non-projectable fields
+    → Fallback: full-load SQL (`SELECT *`)
+    → In-memory mapping via `Mapper.MapList` / `Mapper.Compose`
+    → Returns DTO list
+```
+
+Characteristics:
+- Fallback is triggered automatically — no user intervention required.
+- Navigation properties are automatically `Include`d (same behavior as projection path; avoids N+1; previous “no auto-include” description has been corrected).
+- `PostMap` behavior is identical across both paths.
+
+> **`Include` Behavior in Fallback Path**: Navigation properties are automatically `Include`d (FreeSql uses `IncludeByPropertyName`; EF Core uses navigation collectors), eliminating need for manual `.Include()`. `[MapNoAutoInclude]` excludes specific navigation properties.
 
 ```mermaid
 flowchart TD
-    Start[Select&#60;T&#62;.AsDto&#40;&#41;.ToList&#60;TDto&#62;&#40;&#41;] --> Detect{字段可SQL投影?}
-    Detect -->|是| Proj[投影路径]
-    Detect -->|否| Degrade[降级路径]
-    Proj --> P1[构建SQL侧表达式树]
-    P1 --> P2[FreeSql翻译为SQL]
-    P2 --> P3[仅SELECT需要的列]
-    P3 --> P4[自动Include导航属性]
-    P4 --> P5[GlobalFilter传播]
-    P5 --> P6[PostMap触发]
-    P6 --> Result[返回DTO列表]
-    Degrade --> D1[SQL查全量SELECT *]
-    D1 --> D2[内存侧Mapper.MapList/Compose]
-    D2 --> D3[自动Include导航属性]
-    D3 --> D4[GlobalFilter传播]
-    D4 --> D5[PostMap触发]
+    Start[Select&#60;T&#62;.AsDto&#40;&#41;.ToList&#60;TDto&#62;&#40;&#41;] --> Detect{Are all fields SQL-projectable?}
+    Detect -->|Yes| Proj[Projection Path]
+    Detect -->|No| Degrade[Fallback Path]
+    Proj --> P1[Build SQL-side expression tree]
+    P1 --> P2[FreeSql translates to SQL]
+    P2 --> P3[SELECT only required columns]
+    P3 --> P4[Auto-Include navigation properties]
+    P4 --> P5[GlobalFilter propagation]
+    P5 --> P6[PostMap triggered]
+    P6 --> Result[Return DTO list]
+    Degrade --> D1[Full-load SQL: SELECT *]
+    D1 --> D2[In-memory Mapper.MapList/Compose]
+    D2 --> D3[Auto-Include navigation properties]
+    D3 --> D4[GlobalFilter propagation]
+    D4 --> D5[PostMap triggered]
     D5 --> Result
     style Proj fill:#E6F8E6,stroke:#4AD94A
     style Degrade fill:#FFF4E6,stroke:#D9904A
@@ -131,15 +124,15 @@ flowchart TD
 
 ---
 
-## 4. 自动 Include
+## 4. Automatic Include
 
-FreeSql 导航属性在 `AsDto` 投影时按需自动 Include——DTO 用到的导航字段自动 LEFT JOIN：
+FreeSql navigation properties are automatically `Include`d during `AsDto` projection — navigation fields referenced in the DTO trigger automatic `LEFT JOIN`:
 
 ```csharp
 public class OrderEntity
 {
     public int OrderId { get; set; }
-    public CustomerEntity? Customer { get; set; }  // 导航属性
+    public CustomerEntity? Customer { get; set; }  // Navigation property
 }
 
 [MapFrom(typeof(OrderEntity))]
@@ -148,172 +141,170 @@ public class OrderDto
     public int OrderId { get; set; }
 
     [MapProperty(typeof(OrderEntity), nameof(OrderEntity.Customer))]
-    public string? CustomerName { get; set; }  // 取 Customer.Name
+    public string? CustomerName { get; set; }  // Reads Customer.Name
 }
-
 ```
 
-[!code-csharp[FreeSql AsDto 导航自动 Include](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_IncludeNavigation)]
+[!code-csharp[FreeSql AsDto Auto-Include Navigation](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_IncludeNavigation)]
 
-### MapNoAutoInclude：关闭自动 Include
+### `MapNoAutoInclude`: Disable Automatic Include
 
 ```csharp
 [MapFrom(typeof(OrderEntity))]
 public class OrderDto
 {
-    // 属性级标注（实现仅允许属性级，类级标注编译报 CS0592）
+    // Property-level attribute only (class-level usage triggers CS0592 at compile time)
     [MapNoAutoInclude]
     public CustomerInfoDto Customer { get; set; } = null!;
     // ...
 }
-
 ```
 
-[!code-csharp[FreeSql 手动 Include 补集合导航](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_NoAutoIncludeGroup)]
+[!code-csharp[FreeSql Manual Include for Collection Navigation](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_NoAutoIncludeGroup)]
 
-**要点**：
+**Key points**:
 
-- `MapNoAutoInclude` 用于需要按条件 Include 的场景（如某些条件下才加载导航）
-- 关闭自动 Include 后，导航属性需手动 `.Include()`
-- IncludeMany 子集合字段裁剪：DTO 的子集合属性决定 IncludeMany 的 SELECT 列
+- `MapNoAutoInclude` is intended for conditional `Include` scenarios (e.g., loading navigation only under certain conditions).
+- After disabling auto-include, navigation properties require explicit `.Include()`.
+- For collection navigation (`IncludeMany`), column selection is determined by the DTO’s collection property definition.
 
-### 4.1 NCMAP017 诊断
+### 4.1 NCMAP017 Diagnostic
 
-`[MapNoAutoInclude]` 标注在**引用导航属性**（非集合）上时通常无意义——排除单条引用导航的自动 Include 几乎不会带来收益，反而可能遗漏本应加载的导航。NCMapper 对此发出 **NCMAP017（Info 级）** 诊断：
+Applying `[MapNoAutoInclude]` to a **reference navigation property** (non-collection) is typically meaningless — excluding auto-`Include` for a single reference yields negligible benefit and risks omitting necessary navigation data. NCMapper issues **NCMAP017 (Info-level)** diagnostic for such cases:
 
 ```csharp
 [MapFrom(typeof(OrderEntity))]
 public class OrderDto
 {
-    // ⚠️ NCMAP017：标注在引用导航属性上通常无意义
+    // ⚠️ NCMAP017: Annotation on reference navigation property is typically meaningless
     [MapNoAutoInclude]
     [MapProperty(typeof(OrderEntity), nameof(OrderEntity.Customer))]
     public string? CustomerName { get; set; }
 }
 ```
 
-**适用场景**（标注在集合导航属性上才有意义）：
+**Valid use cases** (meaningful only on collection navigation properties):
 
-- 大集合导航（如订单的百条明细）：排除自动 Include 避免一次性加载海量数据
-- 延迟加载场景：导航属性按需手动 `.Include()`
-- 循环引用风险：避免自动 Include 触发无限递归联表
+- Large collections (e.g., hundreds of order items): exclude auto-`Include` to avoid loading massive datasets.
+- Lazy-loading scenarios: manually control `.Include()` on demand.
+- Circular reference risk: prevent infinite recursive joins.
 
-**不适用场景**：
+**Invalid use cases**:
 
-- 引用导航（单条）开销极小：排除自动 Include 收益可忽略，反而增加手动 Include 负担
-- 导航属性在投影路径本就会自动 LEFT JOIN：标注 `[MapNoAutoInclude]` 反而需要手动补 `.Include()`
+- Reference navigation (single item) incurs minimal overhead: excluding auto-`Include` provides negligible benefit but increases manual `.Include()` burden.
+- In projection path, reference navigation is already auto-`LEFT JOIN`ed: adding `[MapNoAutoInclude]` forces manual `.Include()`.
 
-> NCMAP017 为 Info 级诊断，不阻断编译，仅提示潜在误用。完整诊断码见 [诊断码全索引](../../diagnostics/rules.md)。
+> NCMAP017 is an Info-level diagnostic — it does not block compilation, only warns of potential misuse. Full diagnostic code index: [Diagnostic Code Index](../../diagnostics/rules.md).
 
 ---
 
-## 5. GlobalFilter 传播
+## 5. GlobalFilter Propagation
 
-FreeSql 的 `GlobalFilter`（软删除、租户隔离等）自动传播到 `AsDto` 投影路径和降级路径：
+FreeSql’s `GlobalFilter` (e.g., soft delete, tenant isolation) automatically propagates to both `AsDto` projection and fallback paths:
 
 ```csharp
-// 注册全局过滤器
+// Register global filter
 fsql.GlobalFilter.Apply<ISoftDelete>("SoftDelete", e => e.IsDeleted == false);
 
-// 后续所有 AsDto 查询自动附加 WHERE IsDeleted = false
+// All subsequent AsDto queries automatically append WHERE IsDeleted = false
 var dtos = fsql.Select<UserEntity>()
     .AsDto()
     .ToList<UserDto>();
 // SQL: SELECT ... FROM Users WHERE IsDeleted = false
 ```
 
-**要点**：
+**Key points**:
 
-- GlobalFilter 在投影路径和降级路径均生效
-- 过滤器名称用于后续 `.Enable(name)` / `.Disable(name)` 控制
-
----
-
-## 6. WithSql：自定义 SQL
-
-当需要复杂 SQL（多表 JOIN、子查询、CTE 等）时，用 `WithSql` 传入自定义 SQL：
-
-[!code-csharp[FreeSql WithSql 自定义 SQL 数据源](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WithSqlAsDto)]
-
-**要点**：
-
-- WithSql 的 SQL 需返回实体类型的列（`u.*`）
-- 多表 WithSql 场景：`sqlT2` 参数必填（指定第二张表的 SQL）
+- `GlobalFilter` applies identically in both projection and fallback paths.
+- Filter names support later `.Enable(name)` / `.Disable(name)` control.
 
 ---
 
-## 7. 兼容查询模式全集
+## 6. `WithSql`: Custom SQL
 
-`AsDto` 前可使用 FreeSql 的全部查询操作符。以下是投影场景常用的兼容模式：
+For complex SQL (multi-table `JOIN`, subqueries, CTEs, etc.), use `WithSql` to supply custom SQL:
 
-| 模式 | 示例 | 说明 |
+[!code-csharp[FreeSql WithSql Custom SQL Data Source](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WithSqlAsDto)]
+
+**Key points**:
+
+- `WithSql` SQL must return columns matching the entity type (e.g., `u.*`).
+- For multi-table `WithSql`, the `sqlT2` parameter is mandatory (specifies SQL for the second table).
+
+---
+
+## 7. Full Query Pattern Compatibility
+
+All FreeSql query operators are supported before `AsDto`. Below are commonly used compatible patterns in projection scenarios:
+
+| Pattern | Example | Description |
 |---|---|---|
-| 条件 WHERE | `.WhereIf(cond, u => u.Age > 18)` | 条件成立才追加 WHERE |
-| 计数 + 分页 | `.Count()` / `.AsDto().ToPagedList(p, sz)` | 计数与分页分别或组合 |
-| 排序 | `.OrderBy(u => u.Age).OrderByDescending(...)` | 多字段排序 |
-| 子查询过滤 | `.Where(u => fsql.Select<Order>().Any(o => o.UserId == u.Id))` | Exists 语义 |
-| IN 过滤 | `.Where(u => ids.Contains(u.Id))` | 用 `List<int>` 而非数组（net10 见误用 3） |
-| 导航联表 | `.Include(o => o.Customer)` | 显式 Include 导航 |
-| 子集合 | `.IncludeMany(o => o.Items)` | IncludeMany 加载子集合 |
-| 级联过滤 | `.WhereCascade(...)` | 导航属性上的级联 WHERE |
-| 自定义 SQL | `.WithSql(...)` | 复杂 JOIN / 子查询 / CTE |
+| Conditional `WHERE` | `.WhereIf(cond, u => u.Age > 18)` | Appends `WHERE` only when condition is true |
+| Count + Pagination | `.Count()` / `.AsDto().ToPagedList(p, sz)` | Independent or combined count & pagination |
+| Sorting | `.OrderBy(u => u.Age).OrderByDescending(...)` | Multi-field sorting |
+| Subquery Filtering | `.Where(u => fsql.Select<Order>().Any(o => o.UserId == u.Id))` | `EXISTS` semantics |
+| `IN` Filtering | `.Where(u => ids.Contains(u.Id))` | Use `List<int>` instead of array (see Misuse #3 for net10) |
+| Navigation Join | `.Include(o => o.Customer)` | Explicit navigation `Include` |
+| Collection Navigation | `.IncludeMany(o => o.Items)` | Load child collections via `IncludeMany` |
+| Cascading Filter | `.WhereCascade(...)` | `WHERE` applied to navigation properties |
+| Custom SQL | `.WithSql(...)` | Complex `JOIN` / subquery / CTE |
 
-**WhereIf 条件查询**：
+**`WhereIf` Conditional Query**:
 
-[!code-csharp[FreeSql WhereIf 动态条件拼装](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WhereIfFilter)]
+[!code-csharp[FreeSql `WhereIf` Dynamic Condition Assembly](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WhereIfFilter)]
 
-**Exists 子查询（子查询过滤）**：
+**`EXISTS` Subquery (Subquery Filtering)**:
 
-[!code-csharp[FreeSql Exists 子查询过滤](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_AnySubquery)]
+[!code-csharp[FreeSql `EXISTS` Subquery Filtering](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_AnySubquery)]
 
-**IncludeMany 子集合**：
+**`IncludeMany` Collection Navigation**:
 
-[!code-csharp[IncludeMany 子集合加载后 AsDto 投影](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+[!code-csharp[`IncludeMany` Collection Loading Followed by `AsDto` Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
 
-**要点**：
+**Key points**:
 
-- `AsDto` 前可自由组合上述操作符，NCMapper 仅在终端算子处接管投影
-- 投影路径与降级路径对这些操作符的行为一致（GlobalFilter 两路径均传播）
-- 导航联表 / IncludeMany 在**投影路径**自动触发；**降级路径**需手动 `.Include()`（见 §3.2）
+- All above operators may be freely composed before `AsDto`; NCMapper only intervenes at the terminal operator.
+- Both projection and fallback paths behave identically for these operators (`GlobalFilter` propagates in both).
+- Navigation join / `IncludeMany` is **automatically triggered in projection path**, but requires **manual `.Include()` in fallback path** (see §3.2).
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：在 AsDto 前就 ToList 全量加载
+### Misuse 1: Calling `ToList` Before `AsDto` (Full Load into Memory)
 
 ```csharp
-// ❌ 误用：在 AsDto 前就 .ToList()（全量加载到内存再映射）
-var entities = fsql.Select<UserEntity>().ToList();  // SELECT *，全量加载
-var dtos = Mapper.MapList<UserEntity, UserDto>(entities);  // 内存映射
+// ❌ Misuse: `.ToList()` before `AsDto` (full load into memory, then map)
+var entities = fsql.Select<UserEntity>().ToList();  // SELECT *, full load
+var dtos = Mapper.MapList<UserEntity, UserDto>(entities);  // In-memory mapping
 
-// ✅ 正确：用 AsDto 在 SQL 侧完成投影
-var dtos = fsql.Select<UserEntity>().AsDto().ToList<UserDto>();  // 仅 SELECT 需要的列
+// ✅ Correct: Use `AsDto` to project at SQL level
+var dtos = fsql.Select<UserEntity>().AsDto().ToList<UserDto>();  // SELECT only required columns
 ```
 
-### 误用 2：GroupBy + AsDto
+### Misuse 2: `GroupBy` + `AsDto`
 
 ```csharp
-// ❌ 误用：GroupBy + AsDto 不受支持
-// FreeSql GroupBy 后返回 ISelectGrouping<TKey,TValue>（分组聚合），不再是实体查询
-// → 无法做实体→DTO 属性映射，NCMapper 用 [Obsolete(error:true)] 编译期拦截此用法
+// ❌ Misuse: `GroupBy` + `AsDto` is not supported.
+// After `GroupBy`, FreeSql returns `ISelectGrouping<TKey, TValue>` (grouped aggregates), no longer an entity query.
+// → Entity-to-DTO property mapping is impossible; NCMapper blocks this usage at compile time using `[Obsolete(error: true)]`.
 var dtos = fsql.Select<UserEntity>()
     .GroupBy(u => u.Age)
-    .AsDto()  // 编译错误！
+    .AsDto()  // Compile-time error!
     .ToList<UserDto>();
 ```
 
-> ⚠️ **替代途径（不推荐）：先取内存再 LINQ 分组**
+> ⚠️ **Alternative (Not Recommended): Load into memory first, then group with LINQ**
 >
-> 由于 `AsDto` 链路不支持链式 `GroupBy`，若必须在 NCMapper 投影体系内实现分组，唯一可行的写法是先 `.AsDto().ToList()` 将对象取出到内存，再用 LINQ 的 `.GroupBy()` 完成分组：
+> Since the `AsDto` pipeline does not support chained `GroupBy`, the *only* way to perform grouping within the NCMapper projection system is to first call `.AsDto().ToList()` to materialize objects into memory, then use LINQ’s `.GroupBy()` for grouping:
 >
 > ```csharp
-> // 仅提供一种"实现 group by 的途径"，并非推荐做法
+> // Provided solely as "a way to achieve GROUP BY", not as a recommended practice.
 > var rows = fsql.Select<UserEntity>()
 >     .AsDto()
->     .ToList<UserDto>();           // 全量数据加载到内存
+>     .ToList<UserDto>();           // Loads full dataset into memory.
 > var grouped = rows
->     .GroupBy(d => d.Age)          // 在内存中按 Age 分组
+>     .GroupBy(d => d.Age)          // Groups in-memory by Age.
 >     .Select(g => new
 >     {
 >         Age = g.Key,
@@ -323,86 +314,86 @@ var dtos = fsql.Select<UserEntity>()
 >     .ToList();
 > ```
 >
-> **为什么不建议这样做**：必须先 `ToList` 把全量（或过滤后）数据拉进内存，再在客户端做分组聚合，**性能损失较大**——既多了一次性全量传输/物化开销，也失去 SQL 侧 `GROUP BY` 的下推与索引加速。
+> **Why this is discouraged**: It requires calling `.ToList()` to load the entire (or filtered) dataset into memory before performing grouping and aggregation on the client side — resulting in **significant performance degradation**, both from the overhead of one-time full-data transfer/materialization and from losing SQL-side `GROUP BY` pushdown and index acceleration.
 >
-> **更优做法**：如果分组聚合可以用 SQL 表达（计数/求和/均值等），优先使用 FreeSql 原生聚合语法在数据库侧完成，避免把明细全量搬到内存：
+> **Better approach**: If the grouping and aggregation can be expressed in SQL (e.g., counting, summing, averaging), prefer FreeSql’s native aggregation syntax to execute it on the database side, avoiding moving all detail records into memory:
 >
 > ```csharp
-> // ✅ 推荐：FreeSql 原生聚合，GROUP BY 下推到 SQL 侧
+> // ✅ Recommended: Native FreeSql aggregation — `GROUP BY` pushed down to SQL.
 > var stats = fsql.Select<UserEntity>()
 >     .GroupBy(u => u.Age)
 >     .ToList(g => new { Age = g.Key, Count = g.Count() });
 > ```
 >
-> 本处的内存分组示例**仅作为确实无法用 SQL 聚合表达时的一种实现途径**给出，请结合实际性能预算审慎选用。完整两条路径对比详见 [09-FreeSql-Advanced](freesql-advanced.md#误用-1groupby--asdto)。
+> This in-memory grouping example is provided **only as a fallback when SQL-based aggregation is truly infeasible**. Choose it carefully based on your actual performance budget. A full comparison of both approaches is available in [09-FreeSql-Advanced](freesql-advanced.md#misuse-1-groupby--asdto).
 
-### 误用 3：数组 Contains 在 net10 中报错
+### Misuse 3: `Array.Contains` throws in .NET 10
 
 ```csharp
-// ❌ 误用：net10 中 T[].Contains 绑定到 MemoryExtensions.Contains
-// FreeSql 抛 NotSupportedException（NCMAP018 检测）
+// ❌ Misuse: In .NET 10, `T[].Contains` binds to `MemoryExtensions.Contains`.
+// FreeSql throws `NotSupportedException` (detected as NCMAP018).
 var ids = new[] { 1, 2, 3 };
 var dtos = fsql.Select<UserEntity>()
-    .Where(u => ids.Contains(u.Id))  // net10 报错
+    .Where(u => ids.Contains(u.Id))  // Fails at runtime in .NET 10.
     .AsDto()
     .ToList<UserDto>();
 
-// ✅ 正确：用 List<int> 代替数组
+// ✅ Correct: Use `List<int>` instead of array.
 var ids = new List<int> { 1, 2, 3 };
 var dtos = fsql.Select<UserEntity>()
-    .Where(u => ids.Contains(u.Id))  // List.Contains 可正常翻译
+    .Where(u => ids.Contains(u.Id))  // `List.Contains` translates correctly.
     .AsDto()
     .ToList<UserDto>();
 ```
 
 ---
 
-## 小结
+## Summary
 
-| 能力 | API | 特性 |
+| Capability | API | Feature |
 |---|---|---|
-| 单表投影 | `Select<T>().AsDto().ToList<TDto>()` | SQL 侧列裁剪 |
-| 分页 | `.ToPagedList<TDto>(page, size)` | SQL 级分页 |
-| 分批读取 | `.ToChunkDto<TDto>(size, action)` | 大数据量可控 |
-| 字典 | `.ToDictionary<TDto>(keySelector)` | Key 选择器 |
-| 异步 | `.ToListAsync<TDto>()` | 异步变体 |
-| 自动 Include | DTO 导航字段自动 LEFT JOIN | 按需 JOIN |
-| 关闭自动 Include | `[MapNoAutoInclude]` | 手动 Include |
-| GlobalFilter | 自动传播 | 两路径均生效 |
-| WithSql | 自定义 SQL | 复杂查询 |
-| 降级路径 | 自动触发 | SQL 全量→内存映射 |
+| Single-table projection | `Select<T>().AsDto().ToList<TDto>()` | Column pruning at SQL level |
+| Pagination | `.ToPagedList<TDto>(page, size)` | SQL-level pagination |
+| Chunked reading | `.ToChunkDto<TDto>(size, action)` | Controlled large-volume reads |
+| Dictionary mapping | `.ToDictionary<TDto>(keySelector)` | Key selector support |
+| Asynchronous execution | `.ToListAsync<TDto>()` | Async variants |
+| Automatic `Include` | Automatic `LEFT JOIN` for DTO navigation properties | On-demand JOINs |
+| Disable automatic `Include` | `[MapNoAutoInclude]` | Manual `Include` control |
+| Global filter propagation | Automatic propagation | Works in both projection and fallback paths |
+| Custom SQL | `.WithSql(...)` | For complex queries |
+| Fallback path | Automatically triggered | Full-data SQL → in-memory mapping |
 
-## Fluent DTO 支持现状
+## Fluent DTO Support Status
 
-本篇投影能力对 **Fluent 通道**声明的 DTO 同样可用：`AsDto` 执行前经运行时快照注册表（快照优先——注册对按声明明细判定，零特性反射；未注册对反射解析兜底）对声明做**逐声明翻译判定**——
+The projection capabilities described here also apply to DTOs declared via the **Fluent pipeline**: Before `AsDto` executes, the runtime snapshot registry performs **per-declaration translation analysis** (snapshot-first — registration is based on declaration details; zero reflection for registered types; fallback to reflection for unregistered ones):
 
-- **纯可翻译声明**（`Map`/`Ignore` 等价声明）：走 SQL 侧投影，异名映射（注册表明细 `SourceName`）与嵌套点路径（`SourcePathNames`）由投影绑定消费；`Ignore` 声明按方向做投影差集过滤；
-- **不可翻译声明**（cm 级 `Mask`/`Convert`/`Format`/`FromJson`/`When` 任一，或对级 `AfterMapping`/`BeforeMapping`/`MapSubclass`）：维持强制降级——内存映射承载全语义（Mask 脱敏不落明文、转换器/回调全量生效）；`FromSource` 多源合成对已按明细可译性判定放行（可译场景走投影——见 [FreeSql 多表查询](freesql-multi-table.md) 的"Fluent Compose 解锁"节）；
-- 快照开关关闭（`NCMapperEmitRuntimeSnapshot=off`）时保守降级，不放宽判定。
+- **Purely translatable declarations** (e.g., `Map`, `Ignore`, etc.): Projection occurs at the SQL level. Aliased mappings (`SourceName`) and nested dot-path expressions (`SourcePathNames`) are consumed by the projection binder. `Ignore` declarations filter projected columns per direction.
+- **Non-translatable declarations** (any cm-level `Mask`, `Convert`, `Format`, `FromJson`, `When`, or class-level `AfterMapping`, `BeforeMapping`, `MapSubclass`): Forces fallback to in-memory mapping, preserving full semantics (e.g., `Mask` ensures sensitive data remains masked, converters and callbacks execute fully). Multi-source composition via `FromSource` is already evaluated for translatability per declaration (translatable cases proceed with projection — see the “Fluent Compose Unlock” section in [FreeSql Multi-Table Queries](freesql-multi-table.md)).
+- When snapshotting is disabled (`NCMapperEmitRuntimeSnapshot=off`), conservative fallback applies — no relaxation of translatability checks.
 
-可运行演示（投影态/降级态双态对照）见配套示例的 `07-fx-*` 场景。
+A runnable demo (comparing both projection and fallback states) is available in the companion sample scenarios `07-fx-*`.
 
 ---
 
-## 配套示例
+## Companion Samples
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 501
 ```
 
-核心示例源码（单点同源，`dotnet run --scenario` 可运行验证）：
+Core sample source code (single-point, same-source; verifiable via `dotnet run --scenario`):
 
-[!code-csharp[单表 AsDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+[!code-csharp[Single-table AsDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
 
-[!code-csharp[单表 AsDto · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
+[!code-csharp[Single-table AsDto · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
 
-代码见 `samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs`，涵盖单表 AsDto、分页、ToChunkDto、WithSql 等子场景。
+Full source resides in `samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs`, covering sub-scenarios including single-table `AsDto`, pagination, `ToChunkDto`, and `WithSql`.
 
 ---
 
-## 进一步阅读
+## Further Reading
 
-- [FreeSql（二）：多表查询](freesql-multi-table.md) · [FreeSql（三）：高级终端方法](freesql-advanced.md)
-- 技术文档：[NCMapper.FreeSql 扩展包](../../explanation/orm-freesql.md) §11.2
-- 扩展源码：`src/NCMapper.FreeSql/NCMapperFreeSqlExtensions.cs`
+- [FreeSql (II): Multi-Table Queries](freesql-multi-table.md) · [FreeSql (III): Advanced Terminal Methods](freesql-advanced.md)
+- Technical documentation: [NCMapper.FreeSql Extension Package](../../explanation/orm-freesql.md) §11.2
+- Extension source code: `src/NCMapper.FreeSql/NCMapperFreeSqlExtensions.cs`

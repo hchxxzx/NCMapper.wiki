@@ -1,4 +1,4 @@
-## 操作指南
+## How-to Guides
 ### Aot
 - [Deployment](Aot-Deployment)
 ### Compose
@@ -33,6 +33,9 @@
 - [FreesqlAdvanced](Orm-FreesqlAdvanced)
 - [FreesqlMultiTable](Orm-FreesqlMultiTable)
 - [FreesqlSingleTable](Orm-FreesqlSingleTable)
+### Other
+- [faq](faq)
+- [pitfalls](pitfalls)
 ### GettingStarted
 - [installation](GettingStarted/installation)
 - [migrating-from-other-mappers](GettingStarted/migrating-from-other-mappers)

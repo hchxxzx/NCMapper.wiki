@@ -1,82 +1,79 @@
----
-wiki-id: fluent/hooks
-涉及诊断码: NCMAP_F12, F14, F35-F39, NCMAP038-040
-库版本: Unreleased（随下个版本发布）
-更新时间: 2026-09-30
----
+# Fluent Hooks: Lifecycle Hooks
 
-# Fluent Hooks：生命周期钩子
+> Dedicated documentation for Fluent mapping lifecycle hooks (`BeforeMapping`/`AfterMapping`), including dual-channel equivalence with attribute-based declarations. For a quick reference of attributes, see [attributes-index](../../reference/attributes-index.md); for projection degradation behavior, see [ORM Degradation Mechanism](../../explanation/orm-degradation.md).
 
-> Fluent 线生命周期钩子专题（BeforeMapping/AfterMapping，含特性侧双通道等价）。特性速查见 [attributes-index](../../reference/attributes-index.md)；投影降级机制见 [ORM 降级机制](../../explanation/orm-degradation.md)。
+Two lifecycle hooks are available in the mapping pipeline:  
+- `BeforeMapping` is invoked **after the target instance is constructed but before the first property assignment** (property initializer values are visible and may be preprocessed by the hook).  
+- `AfterMapping` is invoked **after all property assignments have completed**.  
 
-映射流水线的两个生命周期钩子：`BeforeMapping` 在**目标实例构造后、首条属性赋值前**调用（属性初始化器值可见，可被回调预处理）；`AfterMapping` 在**全部属性赋值完成后**调用。Fluent 终端与特性侧 `[BeforeMapping]`/`[AfterMapping]` 填充同一快照承载字段（双通道等价）。
+Fluent-style and attribute-based `[BeforeMapping]`/`[AfterMapping]` declarations populate the same snapshot-backed fields (dual-channel equivalence).
 
-**Fluent 侧语法**：
+**Fluent-style syntax**:
 
-| 终端                    | 签名                            | 执行时点                                                        |
-| --------------------- | ----------------------------- | ----------------------------------------------------------- |
-| `BeforeMapping(handler)` | `Action<TSource, TTarget>` 方法组 | 首条属性赋值前（仅正向映射发射；反向 4 形态不发射）                                        |
-| `AfterMapping(handler)`  | `Action<TSource, TTarget>` 方法组 | 共享核心方法末尾（6 正向形态继承；反向 4 形态不发射）                                      |
+| Terminal | Signature | Execution Timing |
+|----------|-----------|------------------|
+| `BeforeMapping(handler)` | `Action<TSource, TTarget>` method group | Before the first property assignment (fired only for forward mappings; not fired for any of the 4 reverse-mapping forms) |
+| `AfterMapping(handler)` | `Action<TSource, TTarget>` method group | At the end of the shared core method (inherited by all 6 forward-mapping forms; not fired for any of the 4 reverse-mapping forms) |
 
-`handler` 必须是**可静态解析的方法组**：目标方法须为 `public` 或 `internal static`，且与生成代码（同程序集）可见；lambda/闭包/捕获变量没有可静态寻址的入口点。
+The `handler` must be a **statically resolvable method group**: the target method must be `public` or `internal static`, and visible to generated code (i.e., within the same assembly). Lambdas, closures, or methods capturing variables lack a statically addressable entry point.
 
-**特性侧语法**（类级标注，`Inherited = false`，派生 DTO 不继承钩子、需显式标注，与 `[MapTree]` 同口径）：
+**Attribute-based syntax** (class-level annotation; `Inherited = false`: derived DTOs do *not* inherit hooks — explicit re-annotation is required; consistent scope with `[MapTree]`):
 
-[!code-csharp[特性侧双钩子（双参宿主形态 + \[MapFrom\] 锚定）](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto)]
+[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring)](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto)]
 
-[!code-csharp[特性侧双钩子（双参宿主形态 + \[MapFrom\] 锚定） · Id](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Id)]
+[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Id](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Id)]
 
-[!code-csharp[特性侧双钩子（双参宿主形态 + \[MapFrom\] 锚定） · Title](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Title)]
+[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Title](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Title)]
 
-[!code-csharp[特性侧双钩子（双参宿主形态 + \[MapFrom\] 锚定） · Qty](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Qty)]
+[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Qty](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Qty)]
 
-[!code-csharp[特性侧双钩子（双参宿主形态 + \[MapFrom\] 锚定） · NormalizedTitle](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_NormalizedTitle)]
+[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · NormalizedTitle](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_NormalizedTitle)]
 
-[!code-csharp[特性侧双钩子（双参宿主形态 + \[MapFrom\] 锚定） · Total](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Total)]
+[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Total](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Total)]
 
-- **双参构造** `[BeforeMapping(typeof(HookHost), nameof(HookHost.AttrNormalize))]`：在指定类型上强定位静态回调方法（推荐形态；方法可集中在公共宿主类，跨实体复用，风格与 `[Convert(typeof(X), nameof(X.M))]` 统一）；
-- **单参构造** `[BeforeMapping(nameof(Normalize))]`：就近标注，解析域收紧为标注该特性的 DTO 类型自身（含 partial 各部分，不含基类继承与外层嵌套类型）；`nameof(OtherType.M)` 会被截断为方法名，方法声明在 DTO 之外时必须用双参构造，否则报 `NCMAP038`；
-- **钩子随 DTO、按签名逐对生效**：方法签名第二参即该对的 DTO 类型（方法签名即适用范围声明）。签名与映射对 `(TSource, TTarget)` 匹配的对发射（含纯 Fluent 声明对，经跨对传播注入）；签名不匹配的对不发射、也不发诊断。
+- **Two-parameter constructor**: `[BeforeMapping(typeof(HookHost), nameof(HookHost.AttrNormalize))]` — statically locates a static callback method on the specified type (recommended pattern; enables centralizing reusable methods in a common host class across entities, aligning stylistically with `[Convert(typeof(X), nameof(X.M))]`).  
+- **One-parameter constructor**: `[BeforeMapping(nameof(Normalize))]` — resolves within the scope of the DTO class annotated with the attribute (including all `partial` parts, but excluding base-class inheritance and outer nested types). If `nameof(OtherType.M)` is used, only the method name is retained; if the method resides outside the DTO, the two-parameter form *must* be used — otherwise `NCMAP038` is reported.  
+- **Hooks activate per DTO and per signature pair**: The second parameter of the method signature is the DTO type for that pair (the signature itself declares applicability). A hook fires only for mapping pairs `(TSource, TTarget)` whose signatures match (including purely Fluent-declared pairs, injected via cross-pair propagation); non-matching signatures neither fire nor emit diagnostics.
 
-双参构造引用的宿主方法实码（`HookHost` 特性对双钩子，`dotnet run --scenario 104` 实跑验证；钩子写的是 DTO 无源侧同名属性的**派生字段**，映射赋值只碰有源属性，不覆盖钩子产物）：
+Implementation of the host methods referenced by the two-parameter constructor (`HookHost` supports both hooks; verified via `dotnet run --scenario 104`; hooks write to **derived fields** — i.e., properties on the DTO side with names matching no source-side property; mapping assignments affect only source-backed properties and never overwrite hook outputs):
 
-[!code-csharp[HookHost 特性对双钩子方法（AttrNormalize/AttrComputeTotal）](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookHostAttrMethods)]
+[!code-csharp[HookHost dual-hook methods (AttrNormalize/AttrComputeTotal)](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookHostAttrMethods)]
 
-[!code-csharp[HookHost 特性对双钩子方法（AttrNormalize/AttrComputeTotal） · AttrComputeTotal](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookHostAttrMethods_AttrComputeTotal)]
+[!code-csharp[HookHost dual-hook methods (AttrNormalize/AttrComputeTotal) · AttrComputeTotal](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookHostAttrMethods_AttrComputeTotal)]
 
-- **`AttrNormalize`（前置钩子）**：目标构造后、首条属性赋值前执行——对 `src.Title` 做 Trim + 大写预处理，写入派生字段 `dst.NormalizedTitle`；
-- **`AttrComputeTotal`（后置钩子）**：全部属性赋值完成后执行——按 `src.Qty * src.UnitPrice` 计算派生字段 `dst.Total`。
+- **`AttrNormalize` (pre-hook)**: Executes after target construction but before the first property assignment — trims and uppercases `src.Title`, writing the result into the derived field `dst.NormalizedTitle`.  
+- **`AttrComputeTotal` (post-hook)**: Executes after all property assignments — computes `dst.Total` as `src.Qty * src.UnitPrice`.
 
-**要点**：
+**Key points**:
 
-- **派生字段模式**：钩子写无源侧同名属性的派生字段（如 NormalizedTitle/Total），映射赋值只碰有源条目的属性，不覆盖钩子产物（可运行示例即此模式）；
-- **PATCH 语义**：`_Update` 形态（复用既有目标对象）下，`BeforeMapping` 可见 dst 旧值；
-- **构造器一体化目标**：经带参/init-only 构造器构造的目标（构造与赋值不可分）无 BeforeMapping 插入点，报 `NCMAP_F37`（双侧同报，见下表）；
-- **同类钩子冲突**：同一映射对双通道声明同类钩子（Before×Before / After×After）报 `NCMAP_F39`；交叉组合（特性 After + Fluent Before）不构成冲突。
+- **Derived-field pattern**: Hooks write to derived fields on the DTO side (e.g., `NormalizedTitle`, `Total`) whose names match no source-side property. Mapping assignments affect only source-backed properties and never overwrite hook outputs (this is the pattern demonstrated in the runnable example).  
+- **PATCH semantics**: In `_Update`-style mappings (reusing an existing target object), `BeforeMapping` observes the *old* `dst` values.  
+- **Constructor-integrated targets**: Targets constructed via parameterized or `init-only` constructors (where construction and assignment are inseparable) provide no insertion point for `BeforeMapping`, triggering diagnostic `NCMAP_F37` (reported identically on both Fluent and attribute sides; see table below).  
+- **Hook conflicts within the same mapping pair**: Declaring the *same kind* of hook (e.g., `Before×Before` or `After×After`) on both channels for the same mapping pair triggers `NCMAP_F39`; cross-combinations (e.g., attribute `After` + Fluent `Before`) are *not* considered conflicting.
 
-**诊断**（触发条件与处置）：
+**Diagnostics** (trigger conditions and remediation):
 
-| 码 | 触发条件 | 处置 |
-| --- | --- | --- |
-| `NCMAP_F12` | AfterMapping 目标方法为 `private` | 提升为 `public`/`internal static` |
-| `NCMAP_F14` | AfterMapping 目标不是可静态解析的方法组（lambda/闭包/捕获变量） | 提取命名静态方法，改方法组引用 |
-| `NCMAP_F35` | BeforeMapping 目标方法为 `private`（F12 的 Before 族同位码） | 同上 |
-| `NCMAP_F36` | BeforeMapping 目标不是可静态解析的方法组引用（lambda/闭包/捕获变量） | 同上 |
-| `NCMAP_F37` | 目标类型经带参/init-only 构造器构造（构造与赋值不可分，无插入点） | 改用可写属性目标，或移除该钩子 |
-| `NCMAP_F38` | FromSource 块内声明 BeforeMapping（生成的 Compose 管线无钩子注入口，声明永不执行） | 在主链声明钩子 |
-| `NCMAP_F39` | 同一映射对双通道声明同类钩子（Before×Before / After×After；交叉组合不冲突） | 只在单一通道声明该钩子 |
-| `NCMAP038` | 特性侧钩子方法不可解析（锚定类型上不存在可访问静态方法；方法声明在 DTO 之外而未用双参构造） | 改用双参构造形态显式指定宿主类型 |
-| `NCMAP039` | 特性侧钩子签名不满足 `void(TSource, TTarget)` 契约（含开放泛型锚定不支持） | 收敛签名；开放泛型宿主改用双参构造传入封闭类型 |
-| `NCMAP040` | 特性侧钩子方法存在多个与映射对签名兼容且无精确匹配的可访问重载（歧义） | 收敛为单一方法 |
+| Code | Trigger Condition | Remediation |
+|------|-------------------|-------------|
+| `NCMAP_F12` | `AfterMapping` target method is `private` | Promote to `public` or `internal static` |
+| `NCMAP_F14` | `AfterMapping` target is not a statically resolvable method group (e.g., lambda, closure, or captured variable) | Extract into a named static method and reference it via method group |
+| `NCMAP_F35` | `BeforeMapping` target method is `private` (counterpart to `NCMAP_F12` for `Before`) | Same as above |
+| `NCMAP_F36` | `BeforeMapping` target is not a statically resolvable method group reference (e.g., lambda, closure, or captured variable) | Same as above |
+| `NCMAP_F37` | Target type uses a parameterized or `init-only` constructor (no separation between construction and assignment → no `BeforeMapping` insertion point) | Switch to a target with writable properties, or remove the hook |
+| `NCMAP_F38` | `BeforeMapping` declared inside a `FromSource` block (generated `Compose` pipeline has no hook injection point → declaration is never executed) | Declare hooks on the main mapping chain instead |
+| `NCMAP_F39` | Same-kind hooks declared on both channels for the same mapping pair (`Before×Before` / `After×After`; cross-combinations are *not* conflicting) | Declare the hook on only one channel |
+| `NCMAP038` | Attribute-based hook method is unresolved (no accessible static method exists on the anchored type; or method is declared outside the DTO but the one-parameter form was used) | Use the two-parameter form to explicitly specify the host type |
+| `NCMAP039` | Attribute-based hook signature violates the `void(TSource, TTarget)` contract (e.g., open generic anchors unsupported) | Refine signature; for open-generic hosts, use the two-parameter form with a closed type |
+| `NCMAP040` | Multiple accessible overloads of the attribute-based hook method exist that are compatible with the mapping pair signature but lack an exact match (ambiguity) | Narrow down to a single unambiguous method |
 
-**投影行为**：声明任一钩子的映射对在 ORM 投影下强制降级（嵌套投影不执行生成代码，钩子丢失即语义错误；分类 `AfterMapping`/`BeforeMapping`，与 `[Mask]`/`[Convert]` 同口径）。详见 [ORM 降级机制 §2.3](../../explanation/orm-degradation.md)。
+**Projection behavior**: Any mapping pair declaring *either* hook is forcibly degraded under ORM projections (nested projections skip generated code entirely, causing hooks to be lost — a semantic error). Hooks are categorized alongside `[Mask]`/`[Convert]` for degradation purposes. See [ORM Degradation Mechanism §2.3](../../explanation/orm-degradation.md) for full details.
 
-**可运行示例**（`dotnet run --scenario 104` 实跑验证；Fluent 双钩子链 + 特性侧双钩子 + 跨对签名过滤）：
+**Runnable example** (`dotnet run --scenario 104` validates execution; includes Fluent dual-hook chain + attribute-based dual hooks + cross-pair signature filtering):
 
-[!code-csharp[Fluent 双钩子链（Before + After 方法组连写）](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookFluentMapper)]
+[!code-csharp[Fluent dual-hook chain (chained `Before` + `After` method groups)](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookFluentMapper)]
 
-[!code-csharp[Fluent 双钩子链（Before + After 方法组连写） · Configure](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookFluentMapper_Configure)]
+[!code-csharp[Fluent dual-hook chain (chained `Before` + `After` method groups) · Configure](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookFluentMapper_Configure)]
 
-场景输出校验执行相位 Before→赋值→After、派生字段产物、映射属性原样，以及 `_Update` 形态 Before 见 dst 旧值：
+Scenario output verifies correct phase ordering (`Before` → assignment → `After`), presence of derived-field outputs, preservation of mapped properties, and observation of old `dst` values in `_Update` mode:
 
-[!code-csharp[钩子相位断言（场景 104 四个子场景）](~/samples/NCMapper.Samples/01-Fluent/FluentHooksScenarios.cs#FluentHooks_Run)]
+[!code-csharp[Hook phase assertions (four sub-scenarios in scenario 104)](~/samples/NCMapper.Samples/01-Fluent/FluentHooksScenarios.cs#FluentHooks_Run)]

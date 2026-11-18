@@ -1,203 +1,202 @@
----
-wiki-id: tutorials/orm-projection-tutorial
-涉及诊断码: NCMAP017
-库版本: v1.0.0+
-更新时间: 2026-08-19
----
+# ORM Projection Scenario Tutorial
 
-# ORM 投影场景演练
+## Overview
 
-## 概述
+This tutorial addresses a typical performance issue on list pages: an entity has dozens of fields, but the page displays only a few — loading the full entity and then mapping it field-by-field wastes bandwidth and memory. You’ll use a single SQL query to both retrieve data and map it directly to a DTO, while also handling pagination and graceful degradation.
 
-本教程解决列表页的典型性能问题：实体有几十个字段，页面只展示几个，全量加载再逐条映射浪费带宽与内存。你会用一条 SQL 完成查询与 DTO 映射，并处理分页与降级。
-
-示例来自 `samples/NCMapper.Samples` 的 04 场景，使用 FreeSql 内存模式，可离线运行。投影能力的完整 API 见 [FreeSql 单表](../how-to/orm/freesql-single-table.md) 与 [EFCore 投影](../how-to/orm/efcore-projection.md)，本教程侧重业务决策主线。
+The example is drawn from scenario 04 in `samples/NCMapper.Samples`, using FreeSql’s in-memory mode — fully runnable offline. For the complete API reference for projection capabilities, see [FreeSql Single-Table Queries](../how-to/orm/freesql-single-table.md) and [EF Core Projection](../how-to/orm/efcore-projection.md). This tutorial focuses on the core business decision flow.
 
 ---
 
-## 1. 场景：用户列表页
+## 1. Scenario: User List Page
 
-用户列表页需要展示姓名、年龄、邮箱，按年龄排序，分页显示。`UserEntity` 还含地址、状态、注册时间等字段，页面用不到。
+The user list page must display Name, Age, and Email; sort by Age; and paginate results. The `UserEntity` also contains Address, Status, RegistrationTime, and other fields — none of which are used on this page.
 
-两种做法：
+Two approaches exist:
 
-- **先 `ToList()` 全量加载实体，再内存映射**：SELECT 所有列，DTO 用不到的字段也进内存
-- **投影 `AsDto()`**：SQL 侧只查 DTO 需要的列，一次查询完成
+- **Load full entities via `ToList()` first, then map in-memory**: SELECTs all columns — including those unused by the DTO — into memory.
+- **Projection via `AsDto()`**: The SQL queries *only* the columns required by the DTO, completing both retrieval and mapping in one round-trip.
 
-`AsDto()` 是第二种做法：在 ORM 查询链上直接投影为 DTO，列裁剪与映射都在数据库侧完成。
+`AsDto()` implements the second approach: it projects directly to a DTO within the ORM query chain — column pruning and mapping both occur on the database side.
 
-| 维度 | 全量加载 + 内存映射 | 投影 `AsDto()` |
-|------|--------------------|---------------|
-| SQL 列 | 实体全部列 | 仅 DTO 声明的列 |
-| 查询次数 | 1 次（但数据面大） | 1 次 |
-| 内存占用 | 实体 + DTO 两份数据 | 仅 DTO 数据 |
-| 过滤/排序 | 数据库侧或内存侧 | 数据库侧 |
-| 适合场景 | 需要实体全字段的后处理 | 列表、导出、接口响应 |
+| Dimension | Full-Entity Load + In-Memory Mapping | Projection via `AsDto()` |
+|-----------|--------------------------------------|--------------------------|
+| SQL Columns Selected | All entity columns | Only columns declared in the DTO |
+| Query Count | 1 (but large data payload) | 1 |
+| Memory Usage | Both full entity and DTO copies | DTO only |
+| Filtering/Sorting | Database-side or in-memory | Database-side only |
+| Best For | Post-processing requiring full entity fields | Lists, exports, API responses |
 
 ---
 
-## 2. 安装扩展包
+## 2. Install the Extension Package
 
-投影是 ORM 集成能力，需要安装对应扩展包（三选一）：
+Projection is an ORM-integration capability — you must install the corresponding extension package (choose one):
 
-| 扩展包 | 适用 ORM |
-|--------|---------|
+| Extension Package | Supported ORM |
+|-------------------|---------------|
 | `NCMapper.FreeSql` | FreeSql |
 | `NCMapper.EFCore` | EF Core |
 | `NCMapper.Dapper` | Dapper |
 
-核心包不包含 ORM 依赖。安装后 `fsql.Select<T>()` 查询链即可使用 `AsDto()` 扩展。
+The core package does *not* include ORM dependencies. After installing an extension, the `fsql.Select<T>()` query chain gains access to the `AsDto()` extension method.
 
-安装注意：
+Installation Notes:
 
-- 扩展包版本与核心包保持一致（同一版本号）
-- 同一进程可同时安装多个扩展包（如 FreeSql + EFCore），互不干扰
-- 投影是终端操作：`AsDto()` 之后不能再追加实体查询条件，条件需写在 `AsDto()` 之前
-
----
-
-## 3. 单表投影：查询即映射
-
-在 FreeSql 查询链上追加 `AsDto()`：
-
-[!code-csharp[单表 AsDto 投影](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
-
-[!code-csharp[单表 AsDto 投影 · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
-
-这段代码生成一条 SQL：`SELECT Id, Name, Age, Email FROM User WHERE Age > 20 ORDER BY Age`，直接映射为 `UserDto` 列表。过滤（`Where`）与排序（`OrderBy`）在数据库完成，页面拿到的就是最终数据。
-
-与内存映射的区别在数据面：投影只取 DTO 声明的列，实体其他字段不加载。结果类型是 `List<UserDto>`，无需二次转换。
-
-投影对 DTO 的要求：
-
-- DTO 属性名与实体列对应（同名或 `[MapProperty]` 声明），与 `Mapper.Map` 的匹配规则一致
-- 只投影页面需要的字段，DTO 声明越精简，SQL 裁剪越彻底
-- 嵌套对象属性按导航路径投影（自动 Include，见 [§4 自动 Include](../how-to/orm/freesql-single-table.md#4-自动-include)）
+- Extension package version must match the core package version (identical version number).
+- Multiple extension packages (e.g., `NCMapper.FreeSql` + `NCMapper.EFCore`) may coexist in the same process without interference.
+- Projection is a *terminal operation*: no further entity-level query conditions (e.g., `Where`, `OrderBy`) may be appended *after* `AsDto()`. All such conditions must appear *before* `AsDto()`.
 
 ---
 
-## 4. 取单行
+## 3. Single-Table Projection: Query = Mapping
 
-详情页或编辑页只需要一条记录：
+Append `AsDto()` to your FreeSql query chain:
 
-[!code-csharp[单行投影](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+[!code-csharp[Single-Table AsDto Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
 
-[!code-csharp[单行投影 · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
+[!code-csharp[Single-Table AsDto Projection · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
 
-`First()` 取第一条匹配记录，与直接 `Select<User>` 的语义一致。
+This generates a single SQL statement:  
+`SELECT Id, Name, Age, Email FROM User WHERE Age > 20 ORDER BY Age`,  
+and maps the result directly to a `List<UserDto>`. Filtering (`Where`) and sorting (`OrderBy`) execute entirely on the database — the page receives final, ready-to-use data.
 
----
+The key difference from in-memory mapping lies in the *data surface*: projection retrieves *only* columns declared in the DTO — no extra entity fields are loaded. The result type is `List<UserDto>` — no secondary conversion step is needed.
 
-## 5. 分页：Count + 分页查询一步完成
+DTO Requirements for Projection:
 
-列表页需要分页。`ToPagedList` 一次性完成计数与分页查询：
-
-[!code-csharp[SQL 级分页](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTablePaged)]
-
-返回 `PagedList<UserDto>`，包含 `Items` / `PageIndex` / `PageSize` / `TotalCount`。分页在 SQL 侧执行（`LIMIT/OFFSET`），不加载全量数据到内存再切片。
-
-分页参数：
-
-- `page`（页码）与 `size`（每页条数）由页面传入
-- `size < 1` 抛 `ArgumentOutOfRangeException`，调用前校验参数
-- 返回的 `TotalCount` 是过滤后的总数，用于渲染分页条
+- DTO property names must match entity column names (case-insensitive), or be explicitly mapped using `[MapProperty]`. Matching rules align with those used by `Mapper.Map`.
+- Declare *only* the fields needed by the UI — the leaner the DTO, the more aggressive the SQL column pruning.
+- Nested object properties are projected automatically along navigation paths (with implicit `Include`; see [§4 Automatic Include](../how-to/orm/freesql-single-table.md#4-automatic-include)).
 
 ---
 
-## 6. 降级：遇到 SQL 翻译不了的特性怎么办
+## 4. Fetching a Single Record
 
-不是所有映射都能翻译成 SQL。两类典型场景：
+Detail or edit pages often require just one record:
 
-| 特性 | SQL 侧行为 |
-|------|-----------|
-| `[Convert]` 自定义转换 | 无法翻译为 SQL 表达式 |
-| `[Mask]` 脱敏 | 无法翻译为 SQL 表达式 |
+[!code-csharp[Single-Record Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
 
-遇到这类特性时，`AsDto()` 自动降级为二步映射：先按 `AsDto` 可翻译的部分查 SQL，再在内存中完成剩余映射。降级是透明的：
+[!code-csharp[Single-Record Projection · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
 
-- 行为不变：调用方看到的结果与纯内存映射一致
-- 不需要改调用代码：投影与内存映射共用同一份映射配置
-- 代价：多一次查询往返，列表量大的场景可观测
-
-**降级可观测**：开启 `Mapper.TraceEnabled` 后，降级路径输出带终端方法名前缀的 Trace 行（如 `[FreeSql AsDto] ToList 降级: ...`），用于定位降级点。Trace 开关与使用说明见 [验证与诊断](../how-to/infrastructure/validation.md)。
-
-需要控制降级时，检查映射配置中是否混入不可翻译特性（[投影路径与降级路径](../how-to/orm/freesql-single-table.md#3-投影路径与降级路径)）。
-
-降级触发条件（按特性）：
-
-| 特性 | 是否可 SQL 翻译 | 降级行为 |
-|------|---------------|---------|
-| 同名属性 / `[MapProperty]` 简单字段 | 可翻译 | 不降级 |
-| `[Convert]` 自定义转换 | 不可翻译 | 降级二步映射 |
-| `[Mask]` 脱敏 | 不可翻译 | 降级二步映射 |
-| 嵌套导航属性 | 可翻译（自动 Include） | 不降级 |
-| 集合索引路径（`[n]`） | 部分可翻译 | 按 ORM 降级 |
+`First()` returns the first matching record — semantics identical to `Select<User>().First()`.
 
 ---
 
-## 终端方法一览
+## 5. Pagination: Count + Paginated Query in One Step
 
-`AsDto()` 之后需要终端方法执行查询，按结果形态选择：
+List pages require pagination. `ToPagedList` performs counting and paginated querying atomically:
 
-| 终端方法 | 返回 | 场景 |
-|---------|------|------|
-| `ToList<TDto>()` | `List<TDto>` | 常规列表 |
-| `First<TDto>()` | `TDto` | 取第一条（空结果抛异常） |
-| `Single<TDto>()` | `TDto` | 取唯一一条（空/多条抛异常） |
-| `ToPagedList<TDto>(page, size)` | `PagedList<TDto>` | 分页列表 |
-| `ToChunkDto<TDto>(size, action)` | 分批回调 | 大批量流式处理 |
+[!code-csharp[SQL-Level Pagination](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTablePaged)]
 
-`First` / `Single` 的异常语义与 ORM 原生一致（空结果 `InvalidOperationException`）。`ToChunkDto` 适合导出、批处理场景，按批回调避免整表驻留内存。终端方法的完整签名与异步版本见 [§2 终端方法](../how-to/orm/freesql-single-table.md#2-终端方法)。
+Returns a `PagedList<UserDto>` containing `Items`, `PageIndex`, `PageSize`, and `TotalCount`. Pagination executes natively in SQL (`LIMIT/OFFSET`) — no full dataset is loaded into memory before slicing.
 
-## 运行验证
+Pagination Parameters:
+
+- `page` (1-based page index) and `size` (items per page) are supplied by the UI layer.
+- If `size < 1`, an `ArgumentOutOfRangeException` is thrown — validate inputs before calling.
+- `TotalCount` reflects the count *after* filtering — used to render pagination controls.
+
+---
+
+## 6. Graceful Degradation: Handling Untranslatable SQL Features
+
+Not all mapping features can be translated into SQL. Two common examples:
+
+| Feature | SQL-Side Behavior |
+|---------|-------------------|
+| `[Convert]` custom converters | Cannot be expressed as SQL expressions |
+| `[Mask]` data masking | Cannot be expressed as SQL expressions |
+
+When such features are encountered, `AsDto()` automatically degrades to a two-step process:  
+1. Execute the SQL query for all *translatable* parts of the DTO projection.  
+2. Perform remaining mappings (e.g., `[Convert]`, `[Mask]`) in-memory.
+
+Degradation is transparent:
+
+- Behavior remains unchanged: callers receive identical results as with pure in-memory mapping.
+- No code changes required: projection and in-memory mapping share the same mapping configuration.
+- Cost: one additional round-trip; impact is observable for large lists.
+
+**Degradation is observable**: When `Mapper.TraceEnabled` is set to `true`, degraded execution paths emit trace lines prefixed with the terminal method name (e.g., `[FreeSql AsDto] ToList degraded: ...`). Use these traces to locate degradation points. For full trace configuration and usage, see [Validation & Diagnostics](../how-to/infrastructure/validation.md).
+
+To control degradation, audit your mapping configuration for untranslatable features ([Projection Path vs. Degradation Path](../how-to/orm/freesql-single-table.md#3-projection-path-vs-fallback-path)).
+
+Degradation Triggers (by feature):
+
+| Feature | Translatable to SQL? | Degradation Behavior |
+|---------|----------------------|----------------------|
+| Same-name properties / `[MapProperty]` simple fields | ✅ Yes | No degradation |
+| `[Convert]` custom converter | ❌ No | Degrades to two-step mapping |
+| `[Mask]` data masking | ❌ No | Degrades to two-step mapping |
+| Nested navigation properties | ✅ Yes (auto `Include`) | No degradation |
+| Collection indexer paths (e.g., `Orders[0].Name`) | ⚠️ Partially | ORM-dependent degradation |
+
+---
+
+## Terminal Methods Overview
+
+`AsDto()` must be followed by a *terminal method* to execute the query. Choose based on result shape:
+
+| Terminal Method | Returns | Use Case |
+|-----------------|---------|----------|
+| `ToList<TDto>()` | `List<TDto>` | Standard list rendering |
+| `First<TDto>()` | `TDto` | Retrieve first match (throws on empty) |
+| `Single<TDto>()` | `TDto` | Retrieve exactly one match (throws on empty or multiple) |
+| `ToPagedList<TDto>(page, size)` | `PagedList<TDto>` | Paginated list |
+| `ToChunkDto<TDto>(size, action)` | Batch callback | Streaming bulk processing (e.g., export) |
+
+`First`/`Single` exception semantics match native ORM behavior (`InvalidOperationException` on empty/multiple results). `ToChunkDto` avoids holding entire datasets in memory — ideal for exports or batch jobs. Full signatures and async variants are documented in [§2 Terminal Methods](../how-to/orm/freesql-single-table.md#2-terminal-methods).
+
+## Run & Verify
 
 ```bash
 dotnet run --project samples/NCMapper.Samples -- --scenario 501
 ```
 
-场景 501 输出单表投影、单行、分页、分批、Compose 等子场景结果。samples 使用 FreeSql 内存模式并预置数据，不需要外部数据库。
+Scenario 501 outputs results for sub-scenarios including single-table projection, single-record fetch, pagination, chunked processing, and `Compose`. Samples use FreeSql’s in-memory mode with preloaded test data — no external database required.
 
 ---
 
-## 何时不用投影
+## When *Not* to Use Projection
 
-投影不是万能的，两类场景建议回到内存映射：
+Projection isn’t universally optimal. Consider reverting to in-memory mapping in these cases:
 
-| 场景 | 原因 |
-|------|------|
-| 需要实体全字段做复杂业务计算 | 投影只取 DTO 列，实体数据不全 |
-| 数据来自多个表且主表投影无法覆盖 | 用 `Compose` 多源合成（见 [多源合成场景演练](./compose-tutorial.md)） |
+| Scenario | Reason |
+|----------|--------|
+| Complex business logic requiring *all* entity fields | Projection loads only DTO-declared columns — entity data is incomplete |
+| Data originates from multiple tables, and single-table projection cannot cover all required fields | Use `Compose` to synthesize multi-source data ([Multi-Source Composition Tutorial](./compose-tutorial.md)) |
 
-投影与合成可以组合：主表走 `AsDto` 投影取主源字段，副源信息用 `Compose` 分批组装（见 [compose-tutorial 组合用法](./compose-tutorial.md)）。
+Projection and composition *can be combined*: project primary table fields via `AsDto()`, then enrich with auxiliary data via `Compose` in batches ([compose-tutorial: Combined Usage](./compose-tutorial.md)).
 
-## 常见坑
+## Common Pitfalls
 
-| 坑 | 现象 | 改法 |
-|----|------|------|
-| 在 `AsDto` 前 `ToList()` 全量加载 | 投影未生效，等价于内存映射 | 查询链末端再调用 `ToList<TDto>()`，中间不中断 |
-| 投影混入不可翻译特性 | 静默降级，列表大时性能下降 | 查看 Trace 输出定位降级点，评估是否移除特性或接受降级 |
-| 分页结果误用 `List` 接收 | 丢失 `TotalCount` | 用 `PagedList<TDto>` 接收 `ToPagedList` 结果 |
-
----
-
-## 速查表
-
-| 场景 | API | 说明 |
-|------|-----|------|
-| 安装扩展包 | `NCMapper.FreeSql` / `EFCore` / `Dapper` | 三选一，核心包无 ORM 依赖 |
-| 单表投影 | `fsql.Select<T>().AsDto().ToList<TDto>()` | SQL 侧列裁剪 + 映射 |
-| 单行投影 | `.AsDto().First<TDto>()` | 取第一条 |
-| SQL 分页 | `.AsDto().ToPagedList<TDto>(page, size)` | Count + 分页一步完成 |
-| 自动降级 | 不可翻译特性自动二步映射 | 透明，行为不变 |
-
-本教程的投影流程到此完成：从安装扩展包、单表投影、单行取数、SQL 分页到降级认知，覆盖列表页的完整数据链路。
+| Pitfall | Symptom | Fix |
+|---------|---------|-----|
+| Calling `ToList()` *before* `AsDto()` | Projection is bypassed — equivalent to in-memory mapping | Call `ToList<TDto>()` *only* at the end of the query chain — never interrupt the chain mid-flow |
+| Including untranslatable features in projection | Silent degradation → performance drop on large lists | Check Trace output to locate degradation points; decide whether to remove the feature or accept the cost |
+| Assigning `ToPagedList` result to `List<TDto>` | `TotalCount` is lost | Always assign to `PagedList<TDto>` |
 
 ---
 
-## 相关文档
+## Quick Reference Table
 
-- [FreeSql 单表](../how-to/orm/freesql-single-table.md)：投影与降级机制详解
-- [EFCore 投影](../how-to/orm/efcore-projection.md)：EF Core 投影
-- [多源合成场景演练](./compose-tutorial.md)：多表数据合成 DTO
-- [15 分钟上手教程](../getting-started/tutorial-15min.md)：基础映射完整演练
-- [映射配置所有权三原则](../explanation/semantics/mapping-config-ownership.md)：点路径与 API 变更说明
+| Scenario | API | Description |
+|----------|-----|-------------|
+| Install Extension | `NCMapper.FreeSql` / `EFCore` / `Dapper` | Pick one — core package has zero ORM dependencies |
+| Single-Table Projection | `fsql.Select<T>().AsDto().ToList<TDto>()` | Column pruning + mapping at SQL level |
+| Single-Record Projection | `.AsDto().First<TDto>()` | Fetch first matching record |
+| SQL-Level Pagination | `.AsDto().ToPagedList<TDto>(page, size)` | Atomic count + pagination |
+| Automatic Degradation | Untranslatable features trigger two-step mapping | Transparent — behavior preserved |
+
+That concludes the projection workflow covered in this tutorial: from installing extensions, through single-table projection, single-record fetch, SQL pagination, to understanding degradation — covering the full data pipeline for list pages.
+
+---
+
+## Related Documentation
+
+- [FreeSql Single-Table Queries](../how-to/orm/freesql-single-table.md): Deep dive into projection and degradation mechanics  
+- [EF Core Projection](../how-to/orm/efcore-projection.md): EF Core-specific projection guidance  
+- [Multi-Source Composition Tutorial](./compose-tutorial.md): Composing DTOs from multiple tables  
+- [15-Minute Getting Started Tutorial](../getting-started/tutorial-15min.md): End-to-end basic mapping walkthrough  
+- [Mapping Configuration Ownership: Three Principles](../explanation/semantics/mapping-config-ownership.md): Path semantics and API evolution notes

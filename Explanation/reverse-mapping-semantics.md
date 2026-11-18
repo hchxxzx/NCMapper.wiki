@@ -1,267 +1,250 @@
-***
+# Reverse Mapping Semantics
 
-wiki-id: explanation/reverse-mapping-semantics
-涉及诊断码: NCMAP032, NCMAP033, NCMAP034, NCMAP035, NCMAP036, NCMAP037, NCMAP046
-库版本: v1.0.0+
-更新时间: 2026-09-30
-----------------
+## Overview
 
-# 反向映射语义
+Reverse mapping refers to the DTO → Entity direction — a direction that is *not symmetric* with forward mapping (Entity → DTO). This article explains the definition of reverse mapping direction, custom conversion handling rules, risks of masked-value writeback, `null` writeback semantics, the ignore list for reverse mapping, and related diagnostic codes.
 
-## 概述
-
-反向映射是 DTO → 实体的映射方向，与正向（实体 → DTO）语义并不对称。本篇文章解释反向映射的方向定义、自定义转换处理规则、脱敏写回风险、null 写回语义与忽略清单，以及相关诊断码。
-
-反向直调的生成规则（6 重载扩展）随本篇聚焦语义本身：`[MapFrom]` DTO 统一生成，声明跨表子源字段的 DTO 同样生成（[Compose §5.1](../how-to/compose/compose.md)）。
+The generation rules for reverse direct-call extensions (six overloads) are covered elsewhere; this article focuses exclusively on semantics: `[MapFrom]` DTOs are uniformly generated, and DTOs declaring cross-table sub-source fields are also generated (see [Compose §5.1](../how-to/compose/compose.md)).
 
 ***
 
-## 1. 反向映射方向定义
+## 1. Reverse Mapping Direction Definition
 
-### 1.1 方向判定
+### 1.1 Direction Determination
 
-`[MapFrom(typeof(实体))]` 声明在 DTO 上，即"DTO 映射自实体"。由此定义方向：
+When `[MapFrom(typeof(Entity))]` is declared on a DTO, it means “DTO maps *from* Entity.” This defines the direction as follows:
 
-| 方向           | 起点  | 终点  | 生成物                                                |
-| ------------ | --- | --- | -------------------------------------------------- |
-| 正向（ToDto）    | 实体  | DTO | `Map_实体_To_DTO`、`entity.MapToXxxDto()`             |
-| 反向（ToEntity） | DTO | 实体  | `dto.MapToXxxEntity()`、`dtos.MapToXxxEntityList()` |
+| Direction        | Source | Target | Generated Artifacts                                                |
+| ---------------- | ------ | ------ | ------------------------------------------------------------------ |
+| Forward (`ToDto`)    | Entity | DTO    | `Map_Entity_To_DTO`, `entity.MapToXxxDto()`                         |
+| Reverse (`ToEntity`) | DTO    | Entity | `dto.MapToXxxEntity()`, `dtos.MapToXxxEntityList()`                 |
 
-`[MapFrom]` DTO 统一生成反向 6 重载扩展：新建（`()`）、带回调（`(Action)`）、更新已有对象（`(entity)` / `(entity, Action)`）、列表（`List()` / `(Action)`），与正向对称。声明跨表子源字段的 DTO 同样生成，反向只覆盖主源字段（[Compose §5.1](../how-to/compose/compose.md)）。
+Six reverse-overload extensions are uniformly generated for `[MapFrom]` DTOs: new instance (`()`), with callback (`(Action)`), update existing object (`(entity)` / `(entity, Action)`), and list variants (`List()` / `(Action)`), mirroring the forward overloads. DTOs declaring cross-table sub-source fields are likewise generated; however, reverse mapping writes back *only* to primary source fields (see [Compose §5.1](../how-to/compose/compose.md)).
 
-### 1.2 反向的范围
+### 1.2 Scope of Reverse Mapping
 
-反向映射只覆盖 DTO 中声明了来源的属性（主源字段）；声明跨表子源字段的 DTO，其子源字段不参与反向写回（[Compose §5.1](../how-to/compose/compose.md)）。
+Reverse mapping applies *only* to properties in the DTO that declare an explicit source (i.e., primary source fields). For DTOs declaring cross-table sub-source fields, those sub-source fields *do not participate* in reverse writeback (see [Compose §5.1](../how-to/compose/compose.md)).
 
-### 1.3 方向判定规则
+### 1.3 Direction Determination Rules
 
-方向由 `[MapFrom]` 标注位置判定：目标类型标注 `[MapFrom(源类型)]` 即"目标映射自源"。
+Direction is determined by the location of the `[MapFrom]` attribute: when the *target type* is annotated with `[MapFrom(SourceType)]`, it means “target maps *from* source.”
 
-| 标注位置                          | 正向                           | 反向                            |
-| ----------------------------- | ---------------------------- | ----------------------------- |
-| DTO 标 `[MapFrom(typeof(实体))]` | 实体 → DTO（生成 `MapToXxxDto`）   | DTO → 实体（生成 `MapToXxxEntity`） |
-| 双侧未标 `[MapFrom]`              | 方向不可推断，`[MapIgnore]` 方向性判定受限 | 同左                            |
+| Annotation Location                          | Forward                           | Reverse                            |
+| -------------------------------------------- | ----------------------------------- | ------------------------------------ |
+| `[MapFrom(typeof(Entity))]` on DTO          | Entity → DTO (generates `MapToXxxDto`)   | DTO → Entity (generates `MapToXxxEntity`) |
+| Neither side annotated with `[MapFrom]`      | Direction cannot be inferred; `[MapIgnore]` directionality rules are constrained | Same as left column                  |
 
-方向判定对 `[MapIgnore(Direction.ToEntity)]` 等方向性忽略规则生效，标注在规范位置（DTO 侧）时方向判定有据。非规范标注（`[MapFrom]` 标在实体侧）时方向判定与直觉相反，运行时输出一次性 Trace 提示（[映射规则（语义）](./semantics/mapping-rules.md)）。
-
-***
-
-## 2. \[Convert] 反向不消费（NCMAP033）
-
-### 2.1 规则
-
-`[Convert]` 引用的静态转换方法签名绑定正向方向（T1/T3 的 `TField` 为实体侧源字段类型，T2/T3 的 `TSource` 为实体类型），反向映射（DTO → 实体）**默认不消费**该转换方法：
-
-- 直接属性与写回路径统一按类型转换路径写入
-
-- 编译器报 **NCMAP033**（Info）：`[Convert]` 属性在反向映射中被跳过转换器
-
-### 2.2 原因
-
-转换方法签名绑定正向方向（`TSource` = 实体类型、`TField` = 实体侧字段类型），反向调用时输入类型（DTO 对象 / DTO 字段）与方法参数类型不匹配，消费会产生类型错乱。反向需要自定义转换时，使用 `[ConvertBack]`（见下节）。
+Direction determination applies to directional ignore rules such as `[MapIgnore(Direction.ToEntity)]`. When annotated at the canonical location (i.e., on the DTO), direction inference is unambiguous. Non-canonical annotation (e.g., `[MapFrom]` placed on the Entity) yields counterintuitive direction inference; a one-time Trace warning is emitted at runtime (see [Mapping Rules (Semantics)](./semantics/mapping-rules.md)).
 
 ***
 
-## 3. \[ConvertBack] 反向自定义转换（NCMAP035/036/037）
+## 2. `[Convert]` Is Not Consumed in Reverse Mapping (NCMAP033)
 
-### 3.1 规则
+### 2.1 Rule
 
-`[ConvertBack(typeof(Converter), nameof(Converter.Convert))]` 标注于 DTO 属性，反向映射显式消费该静态转换方法。方法签名模板（T0–T3，与 `[Convert]` 同构，但 `TSource` / `TField` 绑定**反向方向**）：
+Static conversion methods referenced by `[Convert]` are bound to the *forward direction*: `TField` (in generic signatures T1/T3) denotes the *source field type on the Entity*, and `TSource` (in T2/T3) denotes the *Entity type*. Therefore, reverse mapping (DTO → Entity) **does not consume** these conversion methods by default:
+
+- Direct property assignments and writeback paths use standard type-conversion logic.
+
+- The compiler reports **NCMAP033** (Info): "`[Convert]` property skipped during reverse mapping."
+
+### 2.2 Reason
+
+The method signature is bound to the forward direction (`TSource` = Entity type, `TField` = Entity-side field type). During reverse invocation, input types (DTO object / DTO field) mismatch the expected parameter types — consuming the method would cause type mismatches. To implement custom reverse conversions, use `[ConvertBack]` (see next section).
+
+***
+
+## 3. `[ConvertBack]`: Custom Reverse Conversion (NCMAP035/036/037)
+
+### 3.1 Rule
+
+`[ConvertBack(typeof(Converter), nameof(Converter.Convert))]` is applied to a DTO property to explicitly invoke the static conversion method during reverse mapping. Its signature template (T0–T3, structurally identical to `[Convert]`, but with `TSource`/`TField` bound to the *reverse direction*) is:
 
 ```csharp
-public static TTarget Convert(DTO类型 source, TField fieldValue)  // T3 模板
+public static TTarget Convert(DTOType source, TField fieldValue)  // T3 template
 ```
 
-与 `[Convert]` 并列标注合法：正向消费 `[Convert]`、反向消费 `[ConvertBack]`，互不干扰。
+Annotating both `[Convert]` and `[ConvertBack]` on the same property is valid: forward mapping consumes `[Convert]`, reverse mapping consumes `[ConvertBack]`, and they do not interfere.
 
-### 3.2 标注位置与两种消费形态
+### 3.2 Annotation Location and Two Consumption Patterns
 
-`[ConvertBack]` 的规范标注位置是 DTO 属性（§3.1）。实体侧（反向目标侧）标注同样合法，按以下两种形态消费——运行时与源生成器双引擎一致：
+The canonical annotation location for `[ConvertBack]` is on the DTO property (§3.1). Annotation on the Entity side (i.e., the *reverse target* side) is also supported and consumed in two patterns — behavior is consistent between runtime and source generator engines:
 
-**形态①：实体侧标注 + DTO 无同名属性（无源反向消费）**
+**Pattern ①: Entity-side annotation + no matching DTO property (“source-less” reverse consumption)**  
+When `[ConvertBack]` is applied to an Entity property *and* no property of the same name exists on the DTO, the converter is still invoked — the `source` parameter receives the *entire DTO object* (`TSource` = DTO type). This supports one-to-many splitting or computed properties without a direct DTO counterpart (e.g., splitting DTO `FullName` into Entity `FirstName`/`LastName`).  
 
-实体属性标注 `[ConvertBack]`，且 DTO 上不存在同名属性时，转换方法仍被调用——通过 `source` 参数访问**整个 DTO 对象**（`TSource` = DTO 类型），适配一对多拆分、无源计算属性等形态（如 DTO `FullName` 拆写实体 `FirstName`/`LastName`）。
+Gating conditions (identical to ordinary reverse properties; hit any gate → converter is skipped):
 
-消费门（与普通反向属性一致的门控，命中即不调用转换方法）：
+- **Writeability Gate**: Skipped if the Entity property is read-only (`get`-only); `init`-only properties are consumed normally.  
+  *(Source generator reports NCMAP013; runtime emits Trace skip.)*
 
-- **可写性门**：实体属性不可写（get-only）时跳过（源生成器报 NCMAP013；运行时 Trace 跳过）；init-only 正常消费
+- **Global Ignore Gate**: Suppressed if the Entity property name matches a global `Ignore*ToEntity` list entry (§7, see NCMAP021 guidance); overridden via `[ConvertBack(..., OverrideIgnore = true)]`.
 
-- **全局忽略门**：全局 `Ignore*ToEntity` 清单命中该实体属性名时抑制（§7，NCMAP021 指引）；`[ConvertBack(..., OverrideIgnore = true)]` 显式豁免
+- **Writeback Override Gate**: Silently excluded if the Entity property is already covered as a segment of a reverse writeback path (e.g., flattened via `[MapProperty]` path folding). Writeback chain output takes precedence to avoid double assignment to the same property.
 
-- **写回覆盖门**：该实体属性已作为反向写回路径段（`[MapProperty]` 点路径折叠）被覆盖时静默排除——写回链产物优先，避免对同一属性双赋值
+**Pattern ②: Matching-pair annotation on Entity side (“fallback position”, DTO-first priority)**  
+When both Entity and DTO have a property of the same name *and* `[ConvertBack]` is annotated on the Entity, it serves as a *fallback*: the DTO-side annotation takes precedence if present; otherwise, the Entity-side annotation is consumed. Template binding remains consistent: `TSource` = DTO type, `TField` = DTO-side field type, return type = Entity property type.
 
-**形态②：匹配对实体侧标注（兜底位，DTO 优先）**
+**Pattern ③: Annotation on Entity leaf property in writeback chains (“non-canonical position”, DTO-first / leaf-fallback)**  
+In reverse writeback chains (e.g., flat DTO property `AddressCity` → nested Entity path `"Address.City"` via `[MapProperty(typeof(Entity), "Address.City")]`), annotating `[ConvertBack]` on the **Entity leaf property** (e.g., `City` in `Address.City`) is also valid: DTO-side annotation takes precedence if present; otherwise, the leaf-side annotation is consumed (lookup order matches Pattern ②). Template binding: `TSource` = DTO type, `TField` = DTO flat property type, return type = Entity leaf property type (converter’s `source` parameter is the DTO object); when source is `null`, the leaf is cleared *without invoking the converter* (§6.2 semantics preserved). Behavior is consistent across runtime and source generator engines.
 
-实体与 DTO 存在同名属性、且 `[ConvertBack]` 标注在实体侧时，作为**兜底位**消费：DTO 侧同名属性已标注时以 DTO 侧为准；DTO 侧无标注时消费实体侧标注。两处的模板绑定一致（`TSource` = DTO 类型、`TField` = DTO 侧字段类型、返回类型 = 实体属性类型）。
+Unsupported annotations (silently ignored, no consumption):
 
-**形态③：写回链实体叶属性标注（非规范位置，DTO 优先 / 叶兜底）**
+- **Intermediate properties**: Navigation containers (non-value endpoints) are silently excluded (writeback chain takes precedence; no double assignment).
 
-反向写回链（`[MapProperty(typeof(Entity), "Address.City")]` 扁平 DTO 属性 → 实体嵌套路径）场景下，`[ConvertBack]` 标注在**实体叶属性**（路径末段，如 `Address.City` 的 `City`）同样合法：DTO 扁平属性已标注时以 DTO 侧为准；DTO 侧无标注时消费叶侧标注（查询序与形态②一致）。模板绑定为 `TSource` = DTO 类型、`TField` = DTO 扁平属性类型、返回类型 = 实体叶属性类型（转换器 `source` 参数即 DTO 对象）；源 null 时清空叶、不调用转换方法（§6.2 语义不变）。运行时与源生成器双引擎一致。
+- **Collection index paths** (e.g., `"Items[0].Name"`): Entire reverse writeback is skipped (undefined semantics), so validation is also skipped.
 
-不适用形态（标注静默不消费）：
+Signature mismatches report NCMAP035/036/037 (§3.3); diagnostics for leaf-side annotations target the leaf property.
 
-- **中间段属性**：导航容器非值落点，静默排除（写回链优先，无双赋值）
+See full examples in [Custom Reverse Conversion](../how-to/declarative/basics.md) (procedural) and [Reverse Conversion Consumption Semantics](./semantics/mapping-rules.md) (semantic).
 
-- **集合索引路径**（`"Items[0].Name"`）：反向写回整体跳过（语义未定义），校验随之跳过
+### 3.3 Mismatch Diagnostics
 
-方法签名不匹配时同样报 NCMAP035/036/037（§3.3）；叶侧标注的诊断载体为叶属性。
-
-完整示例见 [反向自定义转换](../how-to/declarative/basics.md)（操作向）与 [反向转换消费语义](./semantics/mapping-rules.md)（语义向）。
-
-### 3.3 错配诊断
-
-方法解析失败时报 **NCMAP035**（锚定类型上无可访问静态方法）/ **NCMAP036**（重载歧义）/ **NCMAP037**（无重载命中 T0–T3 模板）：编译阻断。这是编译期守护，比运行时才发现方法引用错误更早暴露问题。
+Method resolution failures report **NCMAP035** (no accessible static method found on anchor type), **NCMAP036** (overload ambiguity), or **NCMAP037** (no overload matches T0–T3 templates) — all compile-time errors. This early detection prevents runtime surprises from invalid method references.
 
 ***
 
-## 4. \[Mask] 属性反向写回（NCMAP034）
+## 4. `[Mask]` Property Reverse Writeback (NCMAP034)
 
-### 4.1 规则：Mask 仅正向消费
+### 4.1 Rule: Mask Is Forward-Only
 
-`[Mask]` 是**仅正向消费**的特性：`IMask.Mask()` 只在正向映射（实体 → DTO）中被调用；反向映射（DTO → 实体）**不调用**脱敏器——反向写回的是 DTO 属性的当前值，与是否标注 `[Mask]` 无关。
+`[Mask]` is a **forward-only** attribute: `IMask.Mask()` is invoked *only* during forward mapping (Entity → DTO); reverse mapping (DTO → Entity) **does not invoke** the masker — reverse writeback uses the DTO property’s *current value*, regardless of whether `[Mask]` is applied.
 
-### 4.2 风险
+### 4.2 Risk
 
-当 DTO 属性当前值是正向脱敏的结果时，反向写回即"脱敏值原样写回"：
+If the DTO property’s current value is the result of forward masking, reverse writeback performs “masked value written back verbatim”:
 
 ```text
-实体（完整值） → 正向脱敏 → DTO（脱敏值） → 反向写回 → 实体（脱敏值，原始数据被覆盖）
+Entity (full value) → forward masking → DTO (masked value) → reverse writeback → Entity (masked value, original data overwritten)
 ```
 
-这个 round-trip 是有损的：实体中的完整数据被脱敏值覆盖。编译器报 **NCMAP034**（Info）：`[Mask]` 属性参与反向写回（脱敏值将原样写回）。NCMAP034 仅是**警示**（脱敏值写回有损），不是"反向会执行脱敏"——脱敏器在反向不会再次被调用。
+This round-trip is *lossy*: the Entity’s full data is overwritten by the masked value. The compiler reports **NCMAP034** (Info): "`[Mask]` property participates in reverse writeback (masked value will be written back verbatim)." NCMAP034 is a **warning only** (indicating lossy writeback), *not* an assertion that masking occurs again in reverse — the masker is never invoked during reverse mapping.
 
-### 4.3 处置建议
+### 4.3 Recommended Mitigation
 
-CRUD 更新场景下，脱敏 DTO 属性建议标注 `[MapIgnore(Direction.ToEntity)]` 阻断反向写回，避免实体完整数据被脱敏值覆盖。保留脱敏展示、阻断写回是常见组合。
-
-***
-
-## 5. [MapFormat] 反向不赋值（NCMAP046）
-
-### 5.1 规则
-
-`[MapFormat]`（Fluent 等价 `.Format`）是**仅正向**的声明：正向映射按格式串把源值格式化为文本写入目标 string 属性（`IFormattable.ToString(format, null)`，恒传 null provider = 当前文化）。反向映射（DTO → 实体）对带该标注的属性**不赋值**：
-
-- 实体侧保持原值，其余字段照常回写；
-- 编译期报 **NCMAP046**（Warn；Fluent 通道同位码 NCMAP_F67）；
-- **裸声明完全合法**：只标 `[MapFormat]` 不补 `[ConvertBack]` 不构成错误——格式化是单向展示声明。
-
-### 5.2 与 [Mask] 的同构性
-
-两者同性质，都是**单向、有损的展示声明**：`[Mask]` 有损于截断、`[MapFormat]` 有损于格式化（且随文化），反向都无法无损反解析，库不猜测反解析。差异在反向处置与诊断级别：Mask 的值**原样写回**实体（round-trip 有损，NCMAP034 Info 警示写回行为）；Format 的值**根本不写回**（实体保持原值，NCMAP046 Warn 提示跳过行为）。
-
-### 5.3 往返写法
-
-格式化字段同时需要写回实体时，同锚点补 `[ConvertBack]` / `.ConvertBack`：两特性（终端）**方向正交**——正向消费 `[MapFormat]`（格式化输出）、反向消费 `[ConvertBack]`（显式反解析），同属性并列合法、互不干扰，反向命中时不再报 NCMAP046。不需要往返且想消除提示时，可改标 `[MapIgnore(Direction.ToEntity)]` 显式阻断。
+In CRUD update scenarios, mask-annotated DTO properties should be annotated with `[MapIgnore(Direction.ToEntity)]` to block reverse writeback and prevent overwriting full Entity data with masked values. Retaining masking for display while blocking writeback is a common pattern.
 
 ***
 
-## 6. null 写回与清空语义
+## 5. `[MapFormat]` Does Not Assign in Reverse (NCMAP046)
 
-### 6.1 规则
+### 5.1 Rule
 
-反向路径写回源值 null 时：
+`[MapFormat]` (Fluent equivalent: `.Format`) is a **forward-only** declaration: during forward mapping, the source value is formatted into text using the format string and assigned to the target `string` property (`IFormattable.ToString(format, null)`, always passing `null` provider = current culture). In reverse mapping (DTO → Entity), properties annotated with `[MapFormat]` are **not assigned**:
 
-| 链状态  | 行为                                  |
-| ---- | ----------------------------------- |
-| 链存在  | 清空叶：可空叶赋 `null`、非可空值叶赋 `default(T)` |
-| 链不存在 | no-op：不创建中间节点、不写叶                   |
+- The Entity-side property retains its original value; other fields are written back normally.
+- Compile-time warning **NCMAP046** (Warn; Fluent channel equivalent: NCMAP_F67).
+- **Bare declaration is fully valid**: `[MapFormat]` alone (without `[ConvertBack]`) is *not* an error — formatting is a one-way display declaration.
 
-清空路径逐段不创建中间节点。`[ConvertBack]` 分支在源 null 时不调用转换方法（叶清空语义不变，见 §6.2）。
+### 5.2 Isomorphism with `[Mask]`
 
-### 6.2 转换分支的例外
+Both are **unidirectional, lossy display declarations**: `[Mask]` loses information via truncation; `[MapFormat]` loses information via formatting (and culture dependence). Neither can be losslessly reversed; the library does *not* attempt heuristic reverse parsing. Key differences lie in reverse handling and diagnostic severity:  
+- `[Mask]`: masked value is **written back verbatim**, causing lossy round-trip (NCMAP034 Info warns about the writeback behavior).  
+- `[MapFormat]`: value is **never written back**, leaving Entity unchanged (NCMAP046 Warn indicates the skip behavior).
 
-`[ConvertBack]` 分支：源值（DTO 属性）null 时**不调用转换方法**，但叶清空语义与普通属性一致——链存在则清空叶（可空叶赋 `null`、非可空值叶赋 `default(T)`），链不存在则 no-op（不创建中间节点、不写叶）。跳过的是**转换调用**（转换方法输入 null 时输出不可预期，跳过更安全），而非跳过叶写入——源 null 时实体叶仍会被清空为 `null`。`[Convert]` 反向本就不消费（NCMAP033），与 null 无关。
+### 5.3 Round-Trip Implementation
 
-***
-
-## 7. ToEntity 忽略清单
-
-### 7.1 规则
-
-全局 `Ignore*ToEntity` 清单（`[MapIgnore(Direction.ToEntity)]` 及全局配置的 ToEntity 清单）对反向映射生效，且**双引擎一致**：
-
-- 运行时反向路径消费清单
-
-- 源生成器反向路径同样消费，命中属性跳过并报 **NCMAP013**
-
-- 过滤后为空时，反向方法/扩展不生成
-
-### 7.2 语义
-
-忽略清单是反向映射的主要阻断手段：不需要写回实体的 DTO 属性（展示字段、派生字段）统一用 ToEntity 忽略，避免反向覆盖实体数据。
-
-### 7.3 与 MapIgnore 方向的组合
-
-方向性忽略有三种用法，组合决定属性的反向命运：
-
-| 标注                                | 正向（ToDto） | 反向（ToEntity） |
-| --------------------------------- | --------- | ------------ |
-| 无标注                               | 映射        | 映射（受其他规则约束）  |
-| `[MapIgnore(Direction.ToDto)]`    | 跳过        | 映射           |
-| `[MapIgnore(Direction.ToEntity)]` | 映射        | 跳过（NCMAP013） |
-| `[MapIgnore(Direction.Both)]`     | 跳过        | 跳过           |
-
-展示字段（脱敏值、派生文本）用 ToEntity 忽略是 CRUD 场景的推荐姿势：页面展示需要、写回不需要。
+When a formatted field must also be written back to the Entity, supplement the same anchor with `[ConvertBack]` / `.ConvertBack`: the two attributes (terminal) are **orthogonal in direction** — forward consumes `[MapFormat]` (formatting output), reverse consumes `[ConvertBack]` (explicit reverse parsing). They may coexist legally on the same property without interference; NCMAP046 is suppressed when `[ConvertBack]` is hit. To eliminate the warning without round-trip support, annotate with `[MapIgnore(Direction.ToEntity)]` to explicitly block reverse mapping.
 
 ***
 
-## 8. 更新已有对象与 init-only
+## 6. `null` Writeback and Clearing Semantics
 
-反向映射的"更新"重载（`dto.MapToXxxEntity(entity)`）对已有目标对象赋值。目标属性为 init-only 时无法再次赋值，属性跳过并报 **NCMAP032**（Info）：更新期 init-only 属性跳过（仅创建路径可写）。这是 C# `init` 访问器语义限制，不是配置错误；创建路径（`dto.MapToXxxEntity()`）不受影响。
+### 6.1 Rule
 
-***
+When a `null` source value is written back along a reverse path:
 
-## 9. 常见疑问
+| Path State     | Behavior                                  |
+| -------------- | ----------------------------------------- |
+| Path exists    | Leaf cleared: nullable leaf → `null`, non-nullable value leaf → `default(T)` |
+| Path does not exist | no-op: no intermediate nodes created, leaf not written |
 
-**为什么反向不直接复用正向的转换方法？**
+Path clearing proceeds segment-by-segment without creating intermediate nodes. In `[ConvertBack]` branches, the converter is *not invoked* when source is `null` (leaf-clearing semantics remain unchanged, see §6.2).
 
-转换方法签名绑定正向方向（`TSource` = 实体类型、`TField` = 实体侧字段类型），反向调用时输入是 DTO 对象 / DTO 字段，类型不匹配。复用会产生类型错乱，且转换通常不可逆（格式化、脱敏），自动反向推导会出错。需要反向转换时显式标 `[ConvertBack]`。
+### 6.2 Exception in Conversion Branches
 
-**脱敏 DTO 参与更新表单怎么办？**
-
-脱敏值写回会覆盖实体完整数据（NCMAP034 警示）。建议：展示用脱敏 DTO，写回前对敏感属性标 `[MapIgnore(Direction.ToEntity)]` 阻断，或更新时显式排除脱敏字段。
-
-**格式化的字段反向会写回吗？**
-
-不会。`[MapFormat]` 是单向展示声明：反向映射跳过该属性（实体侧保持原值），编译期报 NCMAP046（Warn）提示。需要往返时同锚补 `[ConvertBack]` 显式反解析（正向格式化、反向转换，方向正交，§5.3）；不需要往返则无需处理。
-
-**反向扩展方法没生成？**
-
-检查 `[MapFrom]` 标注是否在 DTO 上；`Ignore*ToEntity` 清单过滤后为空时不生成反向方法（NCMAP013）。另外确认引用了生成的命名空间（`using NCMapper.Generated;`）。
-
-**反向映射和 AutoMapper 的 ReverseMap 一样吗？**
-
-方向一致（DTO → 实体），但 NCMapper 的语义更明确：反向不自动推导正向转换方法（NCMAP033）、脱敏写回有损（NCMAP034）、null 写回清空语义。迁移时按本指南逐条核对行为差异。
+`[ConvertBack]` branch: when the source value (DTO property) is `null`, the **converter is not invoked**, yet leaf-clearing semantics match ordinary properties — if the path exists, the leaf is cleared (`null` for nullable leaves, `default(T)` for non-nullable value leaves); if the path does not exist, it’s a no-op (no intermediate nodes created, leaf not written). What is skipped is the **converter call** (invoking with `null` input yields unpredictable output — skipping is safer), *not* leaf assignment — when source is `null`, the Entity leaf is still cleared to `null`. `[Convert]` is not consumed in reverse anyway (NCMAP033), making it irrelevant to `null` handling.
 
 ***
 
-## 速查表
+## 7. `ToEntity` Ignore List
 
-| 语义                   | 规则                                                                                                 | 诊断码                     |
-| -------------------- | -------------------------------------------------------------------------------------------------- | ----------------------- |
-| 方向定义                 | 正向 = 实体 → DTO（ToDto）；反向 = DTO → 实体（ToEntity）                                                       | —                       |
-| `[Convert]` 反向  | 默认不消费，按类型转换路径写入                                                                                    | NCMAP033（Info）          |
-| `[ConvertBack]` | 反向显式消费，静态方法签名绑定反向方向（TSource/TField = DTO 侧）；DTO 属性为规范位，实体侧标注按无源（整 DTO 入参）/匹配对兜底（DTO 优先）两形态消费（§3.2） | NCMAP035/036/037（Error） |
-| `[Mask]` 反向写回        | 仅正向消费（反向不调用脱敏器）；脱敏值原样写回，round-trip 有损                                                              | NCMAP034（Info）          |
-| `[MapFormat]` 反向       | 仅正向消费（格式化输出有损且随文化，不猜测反解析）；反向**不赋值**，实体侧保持原值；往返需同锚补 `[ConvertBack]`（§5）                | NCMAP046（Warn）          |
-| null 写回              | 链存在清空叶、链不存在 no-op                                                                                  | —                       |
-| ToEntity 忽略清单        | 双引擎一致，命中跳过                                                                                         | NCMAP013                |
-| init-only 更新         | 更新路径跳过，创建路径可写                                                                                      | NCMAP032（Info）          |
+### 7.1 Rule
+
+Global `Ignore*ToEntity` lists (including `[MapIgnore(Direction.ToEntity)]` and globally configured `ToEntity` ignore lists) apply to reverse mapping, and behavior is **consistent across both engines**:
+
+- Runtime reverse paths respect the list.
+- Source generator reverse paths likewise respect it; matched properties are skipped and reported as **NCMAP013**.
+- If filtering results in an empty set, reverse methods/extensions are *not generated*.
+
+### 7.2 Semantics
+
+The ignore list is the primary mechanism to block reverse mapping: DTO properties that should *not* be written back to the Entity (e.g., display-only fields, derived fields) are uniformly ignored via `ToEntity` ignore rules, preventing unwanted overwrites of Entity data.
+
+### 7.3 Combination with `MapIgnore` Directionality
+
+Directional ignore has three usage modes; their combination determines the fate of a property in reverse mapping:
+
+| Annotation                                | Forward (`ToDto`) | Reverse (`ToEntity`) |
+| ----------------------------------------- | ----------------- | --------------------- |
+| None                                      | Mapped            | Mapped (subject to other rules) |
+| `[MapIgnore(Direction.ToDto)]`          | Skipped           | Mapped                |
+| `[MapIgnore(Direction.ToEntity)]`       | Mapped            | Skipped (NCMAP013)    |
+| `[MapIgnore(Direction.Both)]`           | Skipped           | Skipped               |
+
+Ignoring display fields (masked values, derived text) via `ToEntity` is the recommended practice in CRUD scenarios: needed for UI display, unnecessary for writeback.
 
 ***
 
-## 相关文档
+## 8. Updating Existing Objects and `init-only`
 
-- [映射规则（语义）](./semantics/mapping-rules.md)：`[MapIgnore]` 与忽略清单、反向映射契约
+The “update” overload of reverse mapping (`dto.MapToXxxEntity(entity)`) assigns values to an existing target object. When a target property is `init-only`, reassignment is impossible; the property is skipped and **NCMAP032** (Info) is reported: “`init-only` property skipped during update (writable only during creation).” This is a constraint of C# `init` accessor semantics, *not* a configuration error; the creation path (`dto.MapToXxxEntity()`) remains unaffected.
 
-- [属性级格式化](../how-to/declarative/map-format.md)：`[MapFormat]` 通道（§5 反向不赋值的操作向页面）
+***
 
-- [脱敏](../how-to/infrastructure/masking.md)：`[Mask]` 使用
+## 9. Frequently Asked Questions
 
-- [映射配置所有权三原则](semantics/mapping-config-ownership.md)：无锚不消费、编译期诊断与承载侧登记面
+**Why doesn’t reverse mapping reuse forward conversion methods directly?**  
+Forward conversion method signatures bind to the forward direction (`TSource` = Entity type, `TField` = Entity-side field type). During reverse invocation, inputs are DTO objects/fields — type mismatches would occur. Reuse would cause type confusion, and conversions are often irreversible (e.g., formatting, masking); automatic reverse inference would fail. Explicit `[ConvertBack]` annotation is required for reverse conversion.
 
-- [15 分钟上手教程](../getting-started/tutorial-15min.md)：反向映射的首次使用（samples 01）
+**How to handle masked DTOs in update forms?**  
+Writing back masked values overwrites full Entity data (NCMAP034 warning). Recommendation: use masked DTOs for display, and before writeback, annotate sensitive properties with `[MapIgnore(Direction.ToEntity)]` to block them — or explicitly exclude masked fields during updates.
 
-- [explanation 双引擎架构](./dual-engine.md)：反向语义的双引擎一致性背景
+**Are formatted fields written back in reverse?**  
+No. `[MapFormat]` is a one-way display declaration: reverse mapping skips the property (Entity retains its original value), and the compiler reports NCMAP046 (Warn) to indicate the skip. For round-trip support, add `[ConvertBack]` at the same anchor to explicitly reverse-parse (forward formatting + reverse conversion — orthogonal directions, §5.3); if round-trip is unnecessary, no action is required.
 
+**Why aren’t reverse extension methods generated?**  
+Verify `[MapFrom]` is annotated on the DTO; if `Ignore*ToEntity` filtering results in an empty set, reverse methods are not generated (NCMAP013). Also confirm the generated namespace is imported (`using NCMapper.Generated;`).
+
+**Is reverse mapping equivalent to AutoMapper’s `ReverseMap`?**  
+Directionally yes (DTO → Entity), but NCMapper’s semantics are more precise: reverse mapping does *not* auto-infer forward conversion methods (NCMAP033), masked writeback is lossy (NCMAP034), and `null` writeback clears values. When migrating, verify behavioral differences against this guide.  
+***
+
+## Quick Reference Table
+
+| Semantic                 | Rule                                                                                                                                 | Diagnostic Code         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| Direction definition     | Forward = Entity → DTO (`ToDto`); Reverse = DTO → Entity (`ToEntity`)                                                              | —                       |
+| `[Convert]` (reverse)    | Not consumed by default; written along the type-conversion path                                                                      | NCMAP033 (Info)         |
+| `[ConvertBack]`          | Explicitly consumed in reverse direction; static method signature binds to the reverse direction (`TSource`/`TField` = DTO side); DTO property serves as the canonical anchor, while the entity side is consumed in one of two fallback modes: (1) no-source (entire DTO passed as parameter) or (2) matching-pair fallback (DTO takes precedence) (§3.2) | NCMAP035/036/037 (Error) |
+| `[Mask]` (reverse write-back) | Consumed only in forward direction (masking logic is not invoked in reverse); masked values are written back unchanged, resulting in lossy round-trip behavior | NCMAP034 (Info)         |
+| `[MapFormat]` (reverse)  | Consumed only in forward direction (formatting output is lossy and culture-sensitive; reverse parsing is not attempted); **no assignment occurs in reverse**, and the entity-side value remains unchanged; round-trip requires explicit anchoring via `[ConvertBack]` (§5) | NCMAP046 (Warn)         |
+| `null` write-back        | If the member chain exists, the leaf node is cleared; if the chain does not exist, the operation is a no-op                              | —                       |
+| `ToEntity` ignore list   | Consistent across both engines; matched members are skipped                                                                            | NCMAP013                |
+| `init-only` updates      | Skipped during update paths; allowed during creation paths                                                                           | NCMAP032 (Info)         |
+
+***
+
+## Related Documentation
+
+- [Mapping Rules (Semantics)](./semantics/mapping-rules.md): `[MapIgnore]` and ignore lists, reverse-mapping contracts
+
+- [Property-Level Formatting](../how-to/declarative/map-format.md): `[MapFormat]` channel (§5 page describing reverse-direction non-assignment behavior)
+
+- [Masking](../how-to/infrastructure/masking.md): Usage of `[Mask]`
+
+- [Three Principles of Mapping Configuration Ownership](semantics/mapping-config-ownership.md): “No anchor, no consumption”, compile-time diagnostics, and registration surface on the hosting side
+
+- [15-Minute Getting Started Tutorial](../getting-started/tutorial-15min.md): First use of reverse mapping (samples 01)
+
+- [Explanation of the Dual-Engine Architecture](./dual-engine.md): Background on dual-engine consistency for reverse semantics

@@ -1,279 +1,276 @@
----
-wiki-id: fluent/basics
-涉及诊断码: NCMAP_F02, F04-F08, F11, F15, F16, F17, F23, F59, F60, F64-F67, F68-F71, NCMAP019
-库版本: Unreleased（随下个版本发布）
-更新时间: 2026-10-23
----
+# Fluent Basics (Chained Declaration Entry Point)
 
-# Fluent 基础（链式声明入口）
+> The primary entry point for the Fluent API. This article covers foundational Fluent concepts: the *three-part Member syntax*, the *Ignore family*, *Tree’s three semantics*, *dual-mode auto-matching and whitelisting*, and *full-family diagnostic indexing*. Terminal-specific topics are covered in [terminals](terminals.md), [convert](convert.md), [from-source](from-source.md), and [hooks](hooks.md); cross-API comparisons are available in [api-comparison](../../reference/api-comparison.md).
 
-> Fluent 线总入口（第一 API 面）。本篇承载链式基础（Member 三段式）、忽略族、Tree 三语义、自动匹配与白名单双模式与全族诊断索引；终端专题见 [terminals](terminals.md)、[convert](convert.md)、[from-source](from-source.md)、[hooks](hooks.md)；跨面对照见 [api-comparison](../../reference/api-comparison.md)。
+## Overview
 
-## 概述
+NCMapper recommends declaring mappings via the **Fluent chained entry point**: annotate a dedicated **Mapper configuration class** with `[MapperConfig]`, and declare a `static void M(FluentMappingConfig cfg)` method inside that class (**method name is arbitrary**) to configure mappings using chained calls. If you prefer annotating DTO classes directly, use the equivalent attribute-based approach: apply `[MapFrom]` on DTO types to declare mapping intent (see [Basic Mapping](../declarative/basics.md)).
 
-NCMapper 推荐以 **Fluent 链式入口**声明映射：在独立的 **Mapper 配置类**上标注 `[MapperConfig]`，并在类内声明 `static void M(FluentMappingConfig cfg)` 方法（**方法名任意**），以链式调用声明映射。偏好"标注直接贴在 DTO 类上"的，可用等价的特性通道——在 DTO 上标注 `[MapFrom]` 声明映射意图（见 [基础映射](../declarative/basics.md)）。
+> **Anchor type**: The attribute type corresponding to `[MapperConfig]` is `MapperConfigAttribute` (applicable only to classes; at most one per class) (source anchor: MapperConfigAttribute.cs:17).
 
-> **锚本体**：`[MapperConfig]` 对应的特性类型为 `MapperConfigAttribute`（只能标注在类上，每个类至多一个）（源码锚：MapperConfigAttribute.cs:17）。
+These two declaration channels **coexist long-term (mode coexistence)**. You may freely mix them across different `(Source, Target)` type pairs. However, if **the same type pair is declared via both channels**, a compile-time error `NCMAP_F11` (mutual exclusion prohibition) is raised — one diagnostic per location, with messages cross-referencing each other.
 
-两条通道**长期并存（模式并存）**，你可以对不同 `(Source, Target)` 类型对自由混合使用；仅当**同一类型对被两条通道同时声明**时，编译期报 `NCMAP_F11` 互斥禁止（双位置各报一条，消息互指）。
+Here, “same type pair” is determined by **unordered type pair**: `{S, T}` and `{T, S}` are considered identical. Thus, declaring `For<A, B>()` in Fluent and then either `For<B, A>()` or applying `[MapFrom]` on either `A` or `B` triggers mutual exclusion (unordered cross-reference detected by `NCMAP025`). Different type pairs remain independent and fully compatible with mixed channel usage.
 
-这里"同一类型对"按**无序类型对**判定：`{S, T}` 与 `{T, S}` 是同一对——Fluent 侧声明 `For<A, B>()` 之后，再声明 `For<B, A>()` 或在 A/B 任一类上标注 `[MapFrom]` 都会触发互斥（无序互指由 `NCMAP025` 检测）。不同类型对之间互不影响，可自由混用两条通道。
+Runnable example (`dotnet run --scenario 101` for live validation):
 
-可运行示例（`dotnet run --scenario 101` 实跑验证）：
+[!code-csharp[Fluent Basic Chain: Three-Part Member Syntax — From/Ignore/Mask + AfterMapping Chaining](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper)]
 
-[!code-csharp[Fluent 基础链：Member 三段式 From/Ignore/Mask + AfterMapping 连写](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper)]
+[!code-csharp[Fluent Basic Chain: Three-Part Member Syntax — From/Ignore/Mask + AfterMapping Chaining · Configure](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]
 
-[!code-csharp[Fluent 基础链：Member 三段式 From/Ignore/Mask + AfterMapping 连写 · Configure](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]
+[!code-csharp[Fluent Basic Chain: Three-Part Member Syntax — From/Ignore/Mask + AfterMapping Chaining · ApplyComputedFields](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_ApplyComputedFields)]
 
-[!code-csharp[Fluent 基础链：Member 三段式 From/Ignore/Mask + AfterMapping 连写 · ApplyComputedFields](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_ApplyComputedFields)]
+At compile time, the source generator scans the `Configure` method body and emits a `GeneratedMapper` mapping method **identical in behavior** to the one produced by the `[MapFrom]` channel (6 forward variants + 4 reverse variants, deep copy, registration). At runtime, there is zero behavioral difference.
 
-源生成器在编译期扫描 Configure 方法体并生成与 `[MapFrom]` 通道**完全相同**的 `GeneratedMapper` 映射方法（6 正向形态 + 4 反向形态派生、深拷贝、注册），运行时零差异。
+## Three-Part Chained Syntax (Member Syntax)
 
-## 链式三段式（Member 语法）
+Field-level declarations follow the **Three-Part Member Syntax**:  
+`.Member(dest)` anchors the target field (Part I) → declares source/ignore (Part II, optional) → applies transformations (Part III, optional). **The field name appears only once**, and multiple terminals for the same field can be chained without repeating the `dest` lambda:
 
-字段级声明采用 **Member 三段式**：`.Member(dest)` 锚定目标字段（第一段）→ 头声明来源/忽略（第二段，可选）→ 配置段叠加变换（第三段，可选）。**字段名只写一次**，同字段多终端连写不再重复 dest lambda：
+Runnable version (`Order`/`OrderDto` type pair, centralized `[MapperConfig]` declaration, scenario menu not attached):
 
-可运行版本（`Order`/`OrderDto` 类型对，`[MapperConfig]` 集中声明，巡览不挂场景菜单）：
+[!code-csharp[Three-Part Chain: Anchor → Explicit Source → Transform / Name-Match Omission of From / Mask / Ignore](~/samples/NCMapper.Samples/01-Fluent/FluentBasicsScenarios.cs#FluentBasics_OrderChain_Configure)]
 
-[!code-csharp[链式三段式：锚定→显式来源→变换 / 同名省略 From / Mask / Ignore](~/samples/NCMapper.Samples/01-Fluent/FluentBasicsScenarios.cs#FluentBasics_OrderChain_Configure)]
+- **Part I (Anchor)**: `Member<TProp>(dest)` anchors the target property (single-segment pure property path). `TProp` is inferred from the lambda — this generic parameter disappears from subsequent field-stage method signatures. Returns the field "head" configurator `MemberHead`.
+- **Part II (Header Declaration)**: One of `From`, `FromSource` (shorthand), or `Ignore`. **Only one header declaration is allowed per field**. `From`/`FromSource` return the field configuration object `MemberConfig`; `Ignore` returns the terminal `AfterIgnore` (final state — see *Ignore Family*).
+- **Part III (Configuration Stage)**: `Mask`, `Format`, `FromJson`, `MapTree`, `Convert`, `ConvertBack`, `MapWhen`, or field-level `NoAutoInclude` — all supported at both `MemberHead` and `MemberConfig` positions. When placed immediately after the header (i.e., no explicit `From`), it implies *name-matching source resolution*: the source property is resolved by matching the target field name.
+- **Returning to Outer Scope**: `MemberConfig` inherits from the pair-level configurator — after completing field-stage configuration, you may chain another `.Member(...)` or invoke a pair-level terminal (e.g., `NoAutoMatch`, `Tree`, hooks, `FromSource` blocks, etc.). `AfterIgnore` also inherits from the pair-level configurator.
+- **Compile-Time Layered Constraints**: `MemberHead` does *not* inherit from the pair-level configurator — a bare `.Member(d => d.X)` with no further declarations is invalid (extraction phase warns with `NCMAP_F68` to prompt adding `From`/`Ignore`/`Transform`). Within `MemberConfig`, no additional `From`/`Ignore` headers may be added (enforced structurally; uniqueness of source per field is guaranteed at the header stage).
 
-- **第一段（锚定）**：`Member<TProp>(dest)` 锚定目标属性（单段纯属性路径），TProp 由 lambda 推断锚定——后续字段段方法签名里不再出现该类型参数；返回字段"头"配置器 `MemberHead`。
-- **第二段（头声明）**：`From` / `FromSource`（速记）/ `Ignore` 三组，**只能在头位置写一次**；`From`/`FromSource` 返回字段"配置"对象 `MemberConfig`，`Ignore` 返回"忽略之后"对象 `AfterIgnore`（终态，见忽略族）。
-- **第三段（配置段）**：`Mask` / `Format` / `FromJson` / `MapTree` / `Convert` / `ConvertBack` / `MapWhen` / 字段级 `NoAutoInclude`——`MemberHead` 与 `MemberConfig` 两个位置都可用（头段直跟即"省略来源"形态，来源按目标字段名解析同名源属性）。
-- **回到外层**：`MemberConfig` 继承对级配置器——字段段配完后可直接续下一个 `.Member(...)` 或对级终端（`NoAutoMatch` / `Tree` / 钩子 / `FromSource` 分组块等）；`AfterIgnore` 亦继承对级。
-- **编译期分层约束**：`MemberHead` 不继承对级——裸 `.Member(d => d.X)` 无任何跟随声明时不可续链（提取期按 `NCMAP_F68` Warn 提醒补来源/忽略/变换）；`MemberConfig` 段内不可再补 `From`/`Ignore` 头声明（结构强制，同字段来源唯一性由头段保证）。
+## Terminal Method Reference
 
-## 终端方法参考
+The chained entry `cfg.For<TSource, TTarget>()` returns the pair-level configurator `FluentTypeConfig<TSource, TTarget>`. The table below lists all terminals, grouped by the three-part syntax layer. Field-stage terminals return to the outer scope and allow chaining; pair-level terminals return `this` and support continued chaining.
 
-链式入口 `cfg.For<TSource, TTarget>()` 返回对级配置器 `FluentTypeConfig<TSource, TTarget>`；下表按三段式分层列出全部终端（字段段终端配完回到外层可续链；对级终端返回自身可链式）：
-
-| 段位 | 终端签名 | 关键实参/泛型 | 语义 |
+| Layer | Terminal Signature | Key Arguments / Generics | Semantics |
 | --- | --- | --- | --- |
-| 入口 | `For<TSource, TTarget>()` | — | 声明类型对，链式起点（每链必须以 For 起头） |
-| 锚定 | `Member<TProp>(dest)` | 目标属性 lambda（单段纯属性路径） | 三段式第一段：锚定目标字段，TProp 由推断锚定、后续签名消失 |
-| 头声明 | `From<TSrcProp>(src, overrideIgnore = false)` | 源属性 lambda（支持嵌套路径与 null 抑制 `!`）+ 可选豁免门 | 显式来源（同型/跨型均支持，跨类型如 `DateTime→string` 由生成代码内建转换承接）；取代旧双实参来源声明 |
-| 头声明 | `FromSource<TSubSource>(src)` | 子源属性 lambda（object 占位，支持嵌套路径） | 跨源绑定速记（见 [from-source](from-source.md) 专节） |
-| 头声明 | `Ignore()` | 无参 | 忽略目标字段（等同 `[MapIgnore]`；独唱终态，见下文） |
-| 头声明 | `Ignore(direction)` | `Direction` 参数（ToDto/ToEntity/Both） | 方向性忽略（等同 `[MapIgnore(Direction)]`，见下文专节） |
-| 配置段 | `Mask<TMask>(overrideIgnore = false)` | `where TMask : IMask` + 可选豁免门 | 脱敏（下游与 `[Mask]` 共享 MaskProvider；目标须为 string；可与 From 显式来源叠用） |
-| 配置段 | `Format(format, overrideIgnore = false)` | 编译期常量格式串 + 可选豁免门 | 属性级格式化（源 `IFormattable` → 目标 string，语义镜像 `[MapFormat]`，见 [format](format.md) 专节） |
-| 配置段 | `FromJson()` | 无参 | JSON 字符串展开（源侧 string 经 JsonConverter 反序列化，等同 `[MapProperty(IsFromJson = true)]`） |
-| 配置段 | `MapTree()` | 无参 | 树形映射（该字段递归走相同 (S,T) 配置，源侧省略 From 时按同名属性解析；与对级 `Tree()` 辨析见下文三语义） |
-| 配置段 | `Convert(converter, overrideIgnore = false)` 等 4 重载 | T0 `Func<TProp>` / T1 `Convert<TSrcProp>(Func<TSrcProp, TProp>)` / T2 `Func<TSource, TProp>` / T3 `Convert<TSrcProp>(Func<TSource, TSrcProp, TProp>)` | 正向自定义转换（Entity→DTO，语义镜像 `[Convert]`，四形态见 [convert](convert.md) 专节） |
-| 配置段 | `ConvertBack<TEntityProp>(converter, overrideIgnore = false)` 等 4 重载 | T0 `Func<TEntityProp>` / T1 `Func<TProp, TEntityProp>` / T2 `Func<TTarget, TEntityProp>` / T3 `Func<TTarget, TProp, TEntityProp>` | 反向自定义转换（DTO→Entity，语义镜像 `[ConvertBack]`，见 [convert](convert.md) 专节）。写回目标解析顺序：同名 → 自动扁平化叶 → lambda 体；两侧属性名不同（前两步落空）时用 lambda 形态自行指明——T2 整源形态 `(dto) => dto.XxxYyy`（形参上的直接成员访问即写回目标）、T3 组合形态 `(dto, 字段值) => M(字段值)`（写回目标取正向来源字段）；解析规则刻意收窄，复合形态不猜测（仍报 `NCMAP_F18`） |
-| 配置段 | `MapWhen(predicate)`（T1 字段值） | `Func<TProp, bool>`：命名静态方法组或无捕获内联 lambda | 条件守卫（真才映射；T1 非泛型——TProp 已锚定，内联 lambda 直接可用；见 [terminals](terminals.md) 专节） |
-| 配置段 | `MapWhen<TInput>(condition)`（T2 整源） | 显式类型参 `TInput` ∈ {TProp, TSource}；整源形态写 `<TSource>` | 条件守卫（多字段判定；须显式类型参——内联 lambda 无推断位；见 [terminals](terminals.md) 专节） |
-| 配置段 | `NoAutoInclude`（Member 段内，无参） | 无参 | **字段级**禁用自动包含（该字段跳过 ORM 降级路径导航收集，等同 `[MapNoAutoInclude]`；与对级 NoAutoMatch 辨析见下文双模式节） |
-| 忽略终态 | `AfterIgnore` 上唯一例外：`NoAutoInclude`（无参） | 无参 | `Ignore()` 之后唯一可跟的操作（"忽略 + 查询不加载"组合）；写完即回对级，不可再写第二个 |
-| 对级 | `NoAutoMatch()` | 无参 | **对级**白名单开关：该 (S,T) 对禁用自动匹配/自动包含（见下文双模式节；旧对级名已改此名） |
-| 对级 | `Tree()` / `Tree(id, parent, children)` | 无参，或 id/parent/children 属性名三元组 | 对级构建配置终端（非字段映射终端）：`[MapTree]` 链式等价，注册表承载（opt-in），未调用时树挂载位判定恒 false（见下文三语义辨析） |
-| 对级 | `FromSource<TSubSource>(configure)` | 分组块 `Action<FluentTypeConfig<TSubSource, TTarget>>` | 同一子源多字段分组声明（块内 = For 同型链，见 [from-source](from-source.md) 专节） |
-| 对级 | `BeforeMapping(handler)` / `AfterMapping(handler)` | `Action<TSource, TTarget>` 静态方法组 | 生命周期前置/后置钩子（见 [hooks](hooks.md) 专节） |
-| 对级 | `MapCtorParam<TSrcProp>(paramName, sourceProp)` / `MapCtorParam(paramName, sourcePropertyName)` | 形参名 + 单段源 lambda / 源属性名字符串 | 显式构造器形参绑定（Fluent 独有，见 [terminals](terminals.md) 专节） |
-| 对级 | `MapSubclass<TSrcDerived, TTargetDerived>()` | 双泛型实参（子类源/子类目标） | 多态子类型对登记（对级，见 [terminals](terminals.md) 专节） |
+| Entry | `For<TSource, TTarget>()` | — | Declares the type pair; starting point of every chain (every chain must begin with `For`) |
+| Anchor | `Member<TProp>(dest)` | Target property lambda (single-segment pure property path) | Part I of three-part syntax: anchors the target field; `TProp` is inferred and omitted from subsequent signatures |
+| Header | `From<TSrcProp>(src, overrideIgnore = false)` | Source property lambda (supports nested paths and null-suppression `!`) + optional override gate | Explicit source binding (supports same-type and cross-type mappings; e.g., `DateTime → string` is handled by built-in converters in generated code); replaces legacy two-argument source declarations |
+| Header | `FromSource<TSubSource>(src)` | Sub-source property lambda (`object` placeholder, supports nested paths) | Cross-source binding shorthand (see dedicated [from-source](from-source.md) section) |
+| Header | `Ignore()` | No arguments | Ignores the target field (equivalent to `[MapIgnore]`; terminal state — see below) |
+| Header | `Ignore(direction)` | `Direction` argument (`ToDto`/`ToEntity`/`Both`) | Directional ignore (equivalent to `[MapIgnore(Direction)]`; see dedicated section below) |
+| Config | `Mask<TMask>(overrideIgnore = false)` | `where TMask : IMask` + optional override gate | Data masking (shares `MaskProvider` downstream with `[Mask]`; target must be `string`; composable with explicit `From`) |
+| Config | `Format(format, overrideIgnore = false)` | Compile-time constant format string + optional override gate | Property-level formatting (source `IFormattable` → target `string`; semantic mirror of `[MapFormat]`; see dedicated [format](format.md) section) |
+| Config | `FromJson()` | No arguments | JSON string expansion (deserializes source `string` via `JsonConverter`; equivalent to `[MapProperty(IsFromJson = true)]`) |
+| Config | `MapTree()` | No arguments | Tree-shaped mapping (recursively applies the same `(S,T)` config to this field; if `From` is omitted, resolves source by name; distinction from pair-level `Tree()` explained under *Three Tree Semantics* below) |
+| Config | `Convert(converter, overrideIgnore = false)` (4 overloads) | T0: `Func<TProp>`<br>T1: `Convert<TSrcProp>(Func<TSrcProp, TProp>)`<br>T2: `Func<TSource, TProp>`<br>T3: `Convert<TSrcProp>(Func<TSource, TSrcProp, TProp>)` | Forward custom conversion (Entity → DTO; semantic mirror of `[Convert]`; four forms detailed in [convert](convert.md)) |
+| Config | `ConvertBack<TEntityProp>(converter, overrideIgnore = false)` (4 overloads) | T0: `Func<TEntityProp>`<br>T1: `Func<TProp, TEntityProp>`<br>T2: `Func<TTarget, TEntityProp>`<br>T3: `Func<TTarget, TProp, TEntityProp>` | Reverse custom conversion (DTO → Entity; semantic mirror of `[ConvertBack]`; see [convert](convert.md)). Write-back target resolution order: name match → auto-flattened leaf → lambda body. When names differ (first two steps fail), use lambda form to specify explicitly: T2 full-source form `(dto) => dto.XxxYyy` (direct member access on parameter = write-back target); T3 composite form `(dto, fieldValue) => M(fieldValue)` (write-back target matches forward source field). Resolution rules are intentionally narrow — composite forms do *not* perform inference (still report `NCMAP_F18`) |
+| Config | `MapWhen(predicate)` (T1 field-value) | `Func<TProp, bool>`: named static method group or capture-free inline lambda | Conditional guard (maps only when predicate evaluates to `true`; T1 is non-generic — `TProp` already anchored, so inline lambdas are usable directly; see dedicated [terminals](terminals.md) section) |
+| Config | `MapWhen<TInput>(condition)` (T2 full-source) | Explicit type argument `TInput` ∈ {`TProp`, `TSource`}; full-source form uses `<TSource>` | Conditional guard (multi-field evaluation); requires explicit type argument — inline lambdas lack inference context; see dedicated [terminals](terminals.md) section |
+| Config | `NoAutoInclude` (field-stage, no args) | No arguments | **Field-level** disable of auto-inclusion (skips ORM downgrade-path navigation collection for this field; equivalent to `[MapNoAutoInclude]`; distinction from pair-level `NoAutoMatch` explained under *Dual Mode* below) |
+| Ignore Terminal | Sole exception on `AfterIgnore`: `NoAutoInclude` (no args) | No arguments | Only operation allowed after `Ignore()` ("ignore + skip query loading" combination); returns immediately to pair-level — no second operation permitted |
+| Pair-Level | `NoAutoMatch()` | No arguments | **Pair-level** whitelist toggle: disables auto-matching/auto-inclusion for this `(S,T)` pair (see *Dual Mode* section below; legacy pair-level name has been renamed to this) |
+| Pair-Level | `Tree()` / `Tree(id, parent, children)` | No arguments, or triplet of property names (`id`/`parent`/`children`) | Pair-level tree configuration terminal (not a field-mapping terminal): fluent equivalent of `[MapTree]`, registered opt-in; tree mounting position defaults to `false` if not invoked (see *Three Tree Semantics* below) |
+| Pair-Level | `FromSource<TSubSource>(configure)` | Group block: `Action<FluentTypeConfig<TSubSource, TTarget>>` | Grouped multi-field declaration from same sub-source (block scope = same-type `For` chain; see dedicated [from-source](from-source.md) section) |
+| Pair-Level | `BeforeMapping(handler)` / `AfterMapping(handler)` | `Action<TSource, TTarget>` static method group | Lifecycle pre-/post-mapping hooks (see dedicated [hooks](hooks.md) section) |
+| Pair-Level | `MapCtorParam<TSrcProp>(paramName, sourceProp)` / `MapCtorParam(paramName, sourcePropertyName)` | Parameter name + single-segment source lambda / source property name string | Explicit constructor parameter binding (Fluent-exclusive; see dedicated [terminals](terminals.md) section) |
+| Pair-Level | `MapSubclass<TSrcDerived, TTargetDerived>()` | Two generic arguments (derived source / derived target) | Polymorphic subtype pair registration (pair-level; see dedicated [terminals](terminals.md) section) |
 
-> `From`/`Mask`/`Format`/`Convert`/`ConvertBack` 五终端的豁免门为**单签名内置可选参数** `bool overrideIgnore = false`（见下文专节），不再是独立重载。
+> The override gate for `From`/`Mask`/`Format`/`Convert`/`ConvertBack` is implemented as a **single-signature built-in optional parameter** `bool overrideIgnore = false` (see dedicated section below), not as separate overloads.
 
-## OverrideIgnore：全局忽略豁免门
+## OverrideIgnore: Global Ignore Override Gate
 
-豁免能力落在五个来源/变换终端（`From`/`Mask`/`Format`/`Convert`/`ConvertBack`）的**单签名可选参数** `bool overrideIgnore = false` 上，语义镜像特性侧 `OverrideIgnore` 命名参数：**全局忽略清单**（MapOptions 全局配置）命中该字段时豁免，映射/脱敏/转换/格式化照常生成不被抑制，正反向双链生效。
+Override capability resides in a **single-signature optional parameter** `bool overrideIgnore = false` on five source/transformation terminals (`From`/`Mask`/`Format`/`Convert`/`ConvertBack`). Its semantics mirror the attribute-side named parameter `OverrideIgnore`: when the **global ignore list** (configured via `MapOptions`) matches this field, the override takes effect — mapping, masking, conversion, or formatting proceeds normally and is *not suppressed*, applying to both forward and reverse chains.
 
-可运行示例（`dotnet run --scenario 102` 实跑验证；豁免门可选参形态）：
+Runnable example (`dotnet run --scenario 102` for live validation; override-gate as optional parameter):
 
-[!code-csharp[OverrideIgnore 豁免门链式声明](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Ignore)]
+[!code-csharp[OverrideIgnore Gate — Chained Declaration](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Ignore)]
 
-与同字段段 `Ignore()` 同标仍构成矛盾（声明面内无歧义，fail-fast 报 `NCMAP_F23`/`NCMAP_F17`）。
+Declaring both `overrideIgnore = true` and `Ignore()` on the same field remains contradictory (unambiguous within declaration surface; fails fast with `NCMAP_F23`/`NCMAP_F17`).
 
-## Ignore 方向重载：方向性忽略
+## Ignore Direction Overload: Directional Ignore
 
-`Ignore(direction)` 语义等同 `[MapIgnore(Direction)]`：仅在指定方向忽略（另一方向照常映射）。
+`Ignore(direction)` is semantically equivalent to `[MapIgnore(Direction)]`: ignores the field *only in the specified direction*, while mapping proceeds normally in the other direction.
 
-可运行示例（`dotnet run --scenario 102` 实跑验证）：
+Runnable example (`dotnet run --scenario 102` for live validation):
 
-[!code-csharp[Ignore 方向重载：ToDto/ToEntity 方向性忽略](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Ignore)]
+[!code-csharp[Ignore Direction Overload: ToDto/ToEntity Directional Ignore](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Ignore)]
 
-省略方向（裸 `Ignore()`）等同双向忽略（`Both` 语义）。
+Omitting the direction (bare `Ignore()`) equals bidirectional ignore (`Both` semantics).
 
-**忽略独唱终态**：`Ignore()` / `Ignore(direction)` 是该字段段的结束声明——其后不得跟任何映射/变换操作（编译期强制），唯一例外是"忽略 + 查询不加载"组合的字段级 `NoAutoInclude`（写完即回对级、不可再写第二个）。
+**Ignore is a terminal state**: `Ignore()` / `Ignore(direction)` ends the field-stage declaration — no further mapping/transformation operations are permitted afterward (enforced at compile time). The sole exception is the field-level `NoAutoInclude` used in the "ignore + skip query loading" combination (returns immediately to pair-level; no second operation allowed).
 
-## 自动匹配默认行为
+## Default Auto-Matching Behavior
 
-与 `[MapFrom]` 通道一致：**未显式声明的同名属性仍会被自动匹配 + 自动扁平化**。只写点名过的字段段声明时，其余同名属性照常映射；需要"仅映射显式声明"的白名单模式时使用对级 `NoAutoMatch()`（见下文双模式节）。
+Consistent with the `[MapFrom]` channel: **unmapped properties with matching names are still automatically matched and auto-flattened**. When only explicitly named fields are declared, all other name-matching properties are mapped as usual. To enable *"map only explicitly declared fields"* (whitelist mode), use the pair-level `NoAutoMatch()` (see *Dual Mode* section below).
 
-## 自动匹配与白名单双模式（NoAutoMatch 与字段级 NoAutoInclude 辨析）
+## Dual Modes: Auto-Matching and Whitelist (Distinguishing `NoAutoMatch` and Field-Level `NoAutoInclude`)
 
-> 术语注解：「**对**」= 一对类型（把源类型 S 映射到目标类型 T 构成一个映射对 `(S, T)`，行业惯用语非自造）。「**对级**」= 配置作用范围是整对之间的映射关系（挂在 `For<S, T>()` 返回的对级配置器上）；「**字段级**」= 只作用于单个属性（`.Member(d => d.X)` 段内）。
+> Terminology note: "**Pair**" = a type pair (mapping source type `S` to target type `T` forms a mapping pair `(S, T)`, a common industry term, not coined here). "**Pair-level**" = configuration scope applies to the entire mapping relationship between the pair (configured on the pair-level configurator returned by `For<S, T>()`). "**Field-level**" = applies only to a single property (within the `.Member(d => d.X)` segment).
 
-**口诀：配不配看 Match（对级），带不带看 Include（字段级）。**
+**Mnemonic: Whether it *matches* is controlled by `Match` (pair-level); whether it’s *included* is controlled by `Include` (field-level).**
 
-两个名字同族的开关**身份不同**：
+Although sharing a naming family, these two switches have **distinct identities**:
 
-| | `NoAutoMatch()`（对级） | `NoAutoInclude`（字段级，Member 段内） |
+| | `NoAutoMatch()` (pair-level) | `NoAutoInclude` (field-level, inside `.Member(d => d.X)`) |
 | --- | --- | --- |
-| 管什么 | **映射不自动配对**——该 (S,T) 对禁用自动匹配范围，仅映射显式声明 | **查询不加载**——该字段不参与导航自动收集（ORM 降级路径的导航 Include 跳过，`NavigationTreeCollector` 判定面） |
-| 粒度 | 对级（全对**所有字段**的匹配策略） | 字段级（只有那**一个字段**的行为） |
-| 进入方式 | `For<S,T>()` 后直写；`From(...)` 之后经继承面任意位置可达 | `.Member(d => d.X)` 段内直跟（或 From 声明后叠加） |
-| 特性双通道 | **无**（Fluent 独有）；类级特性等价物 `[MapNoAutoMatch]` 见 [dual-channel](../../explanation/dual-channel.md) 与诊断 `NCMAP047` | **有**：`[MapNoAutoInclude]`（属性级，双通道等价） |
+| Scope | **Disables auto-matching** — disables the automatic matching scope for this `(S,T)` pair; only explicitly declared mappings are applied | **Excludes from query loading** — this field is excluded from automatic navigation collection (navigation `Include` is skipped along ORM fallback paths; evaluated by `NavigationTreeCollector`) |
+| Granularity | Pair-level (matching policy for **all fields** in the pair) | Field-level (behavior affects **only that one field**) |
+| Entry point | Written directly after `For<S,T>()`; reachable at any position after `From(...)` via inheritance surfaces | Written directly inside the `.Member(d => d.X)` segment (or stacked after a `From` declaration) |
+| Dual-channel support | **None** (Fluent-only); class-level attribute equivalent `[MapNoAutoMatch]` is documented in [dual-channel](../../explanation/dual-channel.md) and diagnostic `NCMAP047` | **Yes**: `[MapNoAutoInclude]` (property-level, dual-channel equivalent) |
 
-两者是**双承载并行**关系（互不迁移、可各自使用）；两开关叠加时物化取并集。
+The two switches operate in **parallel, independent capacities** (neither migrates nor overrides the other); when both are applied, their effects are unioned.
 
-### NoAutoMatch 关闭了什么（三被关自动清单）
+### What `NoAutoMatch` Disables (The “Three Auto” List)
 
-默认自动匹配（未声明也自动做）的完整清单是**三样**，`NoAutoMatch()` 全部关闭：
+By default, three kinds of automatic behavior occur even without explicit declarations. `NoAutoMatch()` disables **all three**:
 
-| # | 被关的「自动」 | 说明 |
+| # | Disabled "Auto" Behavior | Description |
 |---|---|---|
-| ① | 未声明的**同名自动配对**（忽略大小写） | 没点名的属性，同名也不接 |
-| ② | **配置感知补匹配** | 声明部分字段后，引擎默认把剩下的字段自动补上；开启后不再补 |
-| ③ | **自动扁平化** | 嵌套路径自动拼接（如 `Address.City` → `AddressCity`）不再做 |
+| ① | **Case-insensitive name-based auto-matching** for undeclared properties | Undeclared properties—even those with identical names—are not matched |
+| ② | **Configuration-aware auto-completion** | After declaring some fields, the engine automatically fills in remaining fields by default; enabling `NoAutoMatch` disables this completion |
+| ③ | **Automatic flattening** | Automatic concatenation of nested paths (e.g., `Address.City` → `AddressCity`) is disabled |
 
-### 白名单模式不禁止映射本身
+### Whitelist Mode Does *Not* Prohibit Mapping Itself
 
-`NoAutoMatch` 禁的是「**自动**」两个字，不是「映射」：映射方法照常生成（6 正向 + 4 反向）、注册照常、`Map(...)` 调用照常成功。行为对照（运行时实测）：
+`NoAutoMatch` disables only the word "**auto**", not mapping itself: mapping methods are still generated (6 forward + 4 reverse), registration proceeds normally, and `Map(...)` calls succeed as usual. Runtime behavior comparison (empirically verified):
 
-| 状态 | 映射执行 | 显式声明的属性 | 未声明但同名的属性 |
+| State | Mapping Execution | Explicitly Declared Properties | Undeclared but Name-Matching Properties |
 |---|---|---|---|
-| **默认态** | ✅ 正常 | ✅ 映射 | ✅ **自动接上** |
-| **NoAutoMatch 态** | ✅ **照样正常** | ✅ 映射 | ❌ **不接**（同名也不接） |
-| （误解）"禁止映射" | ❌ 报错/不可用 | —— | —— |
+| **Default** | ✅ Normal | ✅ Mapped | ✅ **Automatically matched** |
+| **`NoAutoMatch` Enabled** | ✅ **Still normal** | ✅ Mapped | ❌ **Not matched** (even if names match) |
+| (Misconception) "Mapping prohibited" | ❌ Fails / unavailable | —— | —— |
 
-**一句话（修正版）**：
+**One-sentence summary (corrected):**
 
-> **可以映射，但切到白名单模式——只有 Fluent 里点名过（`.Member` 声明过）的属性才映射；没点名的，哪怕同名、哪怕能自动拼路径，一律不接。**
+> **Mapping remains fully functional—but switching to whitelist mode means *only* properties explicitly named in Fluent (i.e., declared via `.Member(...)`) will be mapped. All others—even name-matching ones or those resolvable via automatic path flattening—are excluded.**
 
-两个注脚：
+Two footnotes:
 
-- **「点名」有两种写法都算**：`.Member(d => d.X).From(s => s.Y)`（显式写明来源）与 `.Member(d => d.X)`（省略 From → 默认从源同名属性取）。关键是**写了 `.Member(...)` 这个动作本身**——`NoAutoMatch` 注释里「仅映射显式声明/同名默认的属性」中的「同名默认」**不是**"同名属性默认会映射"，而是字段链声明内的语法糖：先声明，省略 From 时按同名取；没声明连门都没有。
-- **反向同规则**：反向映射逐条翻转正向声明——白名单模式下反向也只覆盖点名过的属性。
+- **"Naming" has two valid syntaxes**, both count:  
+  `.Member(d => d.X).From(s => s.Y)` (explicit source specified)  
+  and `.Member(d => d.X)` (source omitted → defaults to same-named source property).  
+  The key is **the act of writing `.Member(...)` itself** — the phrase “only explicitly declared / same-name-default properties” in the `NoAutoMatch` documentation does *not* mean “same-name properties are mapped by default”; rather, “same-name default” is syntactic sugar *within* the field declaration chain: once declared, omitting `From` implies same-name resolution; no declaration means no access at all.
+- **Reverse mapping follows the same rule**: reverse mappings are generated by flipping each forward declaration individually — under whitelist mode, reverse mapping covers *only* the explicitly named properties.
 
-**用途定位（防意外开关）**：默认自动挡更省事；只有对安全敏感的对才切手动挡——典型场景是源类型将来新增属性（如 `Password`），默认态下下次编译就静默流进 DTO；`NoAutoMatch()` 一开，新人进门先报名字才放行。
+**Use-case positioning ("accidental change guard")**: Default auto-mode is more convenient; manual mode (`NoAutoMatch`) should be used only for security-sensitive pairs. A typical scenario: a future source-type property addition (e.g., `Password`) would silently flow into the DTO under default mode on next build; enabling `NoAutoMatch()` forces new properties to be explicitly named before inclusion.
 
-**两条易混淆源**：
+**Two common sources of confusion**:
 
-1. **名字同族**：都叫 NoAuto*——"Match = 配不配（映射配对）/ Include = 带不带（查询加载）"是两个领域概念；
-2. **静默跨作用域**：`.Member(...)` 之后经继承面调 `NoAutoMatch()` 合法但作用的是**整对**——调用点看着像字段操作、实际动的是对级开关。误写路径区分：裸对级位写 `NoAutoMatch` 之外的错误对级名编译期全拦（CS1061）；**互换类（两开关互相写错）→ 静默换语义、零诊断**，靠本节口诀自查。
+1. **Name-family similarity**: Both start with `NoAuto*` — but `Match` refers to *whether to match (map)*, while `Include` refers to *whether to include (load in queries)* — two distinct domains.
+2. **Silent cross-scope invocation**: Calling `NoAutoMatch()` *after* `.Member(...)` (via inheritance surfaces) is syntactically legal but affects the **entire pair**, not just the field. Misplaced usage: using bare pair-level method names other than `NoAutoMatch` triggers compile-time errors (CS1061); **swapping the two switches (writing one where the other belongs) results in silent semantic change and zero diagnostics** — verify using the mnemonic above.
 
-两开关的可运行演示均在场景 101（`dotnet run --scenario 101`，实码见 `samples/NCMapper.Samples/01-Fluent/FluentModels.cs`：对级白名单对与字段级导航不收集对各一）。
+Runnable demos for both switches are available in Scenario 101 (`dotnet run --scenario 101`; real code in `samples/NCMapper.Samples/01-Fluent/FluentModels.cs`: one pair configured with pair-level whitelist, another with field-level navigation exclusion).
 
-## \[MapTree] / MapTree（Member 段内）/ Tree() 三语义辨析
+## `[MapTree]` / `MapTree()` (inside `.Member` segment) / `Tree()` — Three Distinct Tree Semantics
 
-三个名字相近的树相关声明**语义不同**（名近义远，互补使用，递归映射属性通常即 Children 挂载位）：
+These three similarly named tree-related declarations have **different semantics** (similar names, divergent meanings; used complementarily; recursive mapping typically occurs at the `Children` attachment point):
 
-可运行示例（`dotnet run --scenario 101` 实跑验证；Tree 自定义三元组对级构建配置）：
+Runnable example (`dotnet run --scenario 101` validates live; `Tree()` custom triplet pair-level config shown below):
 
-[!code-csharp[Tree 终端：自定义三元组（Key/ParentKey/Nodes）对级构建配置](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_TreeNodeMapper)]
+[!code-csharp[Tree terminal: Custom triplet (Key/ParentKey/Nodes) pair-level config](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_TreeNodeMapper)]
 
-[!code-csharp[Tree 终端：自定义三元组（Key/ParentKey/Nodes）对级构建配置 · Configure](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_TreeNodeMapper_Configure)]
+[!code-csharp[Tree terminal: Custom triplet (Key/ParentKey/Nodes) pair-level config · Configure](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_TreeNodeMapper_Configure)]
 
-| 声明 | 粒度 | 语义 |
-|------|------|------|
-| `[MapTree]`（特性，类级标注） | 对级构建配置 | 声明树挂载位三元组（默认 `Id`/`ParentId`/`Children`），供 `ToTreeList` 树构建与 ORM 投影树挂载位判定（`IsTreeChildrenSlot`）消费，**运行时 TreeBuilder 反射消费**，Fluent DTO 同样可受益于其回退判定 |
-| `MapTree()`（Fluent 配置段终端） | 字段级映射声明 | 声明"该字段**递归映射**"（源侧省略 From 时按同名属性解析，递归走相同配置），物化层映射声明 |
-| `Tree()` / `Tree(id, parent, children)` | 对级构建配置 | `[MapTree]` 的**链式等价**：注册表承载（`GetTreeConfig` 优先，反射回退），opt-in，未调用时注册表 `TreeConfig=null`，树挂载位判定恒 false（防"恰有同名 Children 自引用集合属性"的双挂载缺口） |
+| Declaration | Granularity | Semantics |
+|-------------|-------------|-----------|
+| `[MapTree]` (class-level attribute) | Pair-level build configuration | Declares the tree attachment triplet (defaults to `Id`/`ParentId`/`Children`) consumed by `ToTreeList` tree construction and ORM projection tree-attachment detection (`IsTreeChildrenSlot`). **Consumed reflectively at runtime by `TreeBuilder`**; Fluent DTOs also benefit from its fallback resolution. |
+| `MapTree()` (Fluent configuration terminal) | Field-level mapping declaration | Declares "*this field is recursively mapped*" (if `From` is omitted on the source side, resolution falls back to same-named property; recursion follows identical configuration). This is a materialized-layer mapping declaration. |
+| `Tree()` / `Tree(id, parent, children)` | Pair-level build configuration | **Fluent equivalent of `[MapTree]`**: backed by registry (`GetTreeConfig` preferred, reflection fallback), opt-in — if never called, `TreeConfig=null` in registry and tree-attachment detection always returns `false` (prevents double-attachment edge case where a self-referencing collection property happens to be named `Children`). |
 
-同理，属性级 `[MapNoAutoInclude]`（该属性跳过 ORM 降级路径导航收集）的链式等价为 Member 段内直跟无参 `NoAutoInclude`（如锚定 `.Member(d => d.AuditLogs)` 后段内续写——字段级唯一写法；对级开关是 `NoAutoMatch()`，勿混），粒度与对级白名单开关不同，见上节双模式辨析。
+Similarly, the property-level attribute `[MapNoAutoInclude]` (skips ORM fallback-path navigation collection for this property) has a Fluent equivalent: write parameterless `NoAutoInclude` directly inside the `.Member(...)` segment (e.g., after anchoring `.Member(d => d.AuditLogs)` — the *only* field-level syntax). Its granularity differs from the pair-level whitelist switch `NoAutoMatch()` — see the Dual Modes section above.
 
-## 限制与边界（当前版本）
+## Limitations and Boundaries (Current Version)
 
-- Configure 方法体仅支持**纯链式静态调用**（动态构造报 `NCMAP_F08`）
+- The `Configure` method body supports **only pure fluent-style static calls** (dynamic construction triggers `NCMAP_F08`).
 
-- 属性级特性（`[MapProperty]`/`[MapIgnore]`/`[Mask]`/`[Convert]`）在 Fluent 通道**不生效**，用链式方法表达等价语义；树配置与字段级禁用自动包含亦有链式等价（`Tree()` ↔ `[MapTree]`、Member 段内 `NoAutoInclude` ↔ `[MapNoAutoInclude]`，见上方三语义辨析与双模式节）。Fluent 侧天然满足"属性级配置跟随类锚"约束（映射配置跟随类锚）：终端声明全部写在 `For<S, T>()` 链上，不存在游离于映射声明之外的配置，无需额外判定。注意区分生效面：不生效的是**属性级特性标注**；经链式声明（如 `.Member(d => d.X).Mask<TMask>()`）写入注册表明细的语义在运行时内存映射**照常生效**——注册表明细直接消费声明本身，不受特性锚门约束
+- Property-level attributes (`[MapProperty]`/`[MapIgnore]`/`[Mask]`/`[Convert]`) **do not take effect** in the Fluent channel; use fluent methods to express equivalent semantics. Tree configuration and field-level auto-include disablement also have fluent equivalents (`Tree()` ↔ `[MapTree]`, `NoAutoInclude` inside `.Member(...)` ↔ `[MapNoAutoInclude]`; see the Three Semantics and Dual Modes sections above). Fluent inherently satisfies the “property-level configuration follows class anchor” constraint (mapping configuration follows class anchor): all terminal declarations appear on the `For<S, T>()` chain, so no configuration exists outside the mapping declaration — no extra validation needed. Note the distinction: what *does not take effect* is **property-level attribute annotation**; semantics written into the registry via fluent declarations (e.g., `.Member(d => d.X).Mask<TMask>()`) **do take full effect at runtime** — the registry consumes declarations directly, unimpeded by attribute anchoring constraints.
 
-- `Member` 的目标属性路径须为**单段**（`From` 源侧支持嵌套多段）
+- Target property path in `Member` must be **single-segment** (`From` source side supports multi-segment nested paths).
 
-- lambda 仅支持**属性**路径（字段引用的声明被丢弃）
+- Lambda expressions support **only property access paths** (field references are discarded during parsing).
 
-- 结构性错误（链未以 `For` 起头/泛型参数错误/未知方法名等）由 C# 编译器报告，源生成器不重复报
+- Structural errors (chain not starting with `For`, incorrect generic parameters, unknown method names, etc.) are reported by the **C# compiler**, not the source generator.
 
-- 同一 (S,T) 对在 Fluent 内重复声明将触发 `NCMAP_F16`（Error）：每处声明位置各报一条（消息列出全部冲突方 Mapper 类名），全部冲突声明均不生成映射方法（消费端 CS0111 随之消失）；请合并为单一声明或删除重复项
+- Repeated Fluent declarations for the same `(S,T)` pair trigger `NCMAP_F16` (**Error**): each conflicting location reports one message (listing all conflicting mapper class names); *none* of the conflicting declarations generate mapping methods (consumer-side CS0111 errors vanish accordingly); merge into a single declaration or remove duplicates.
 
-- 同一锚点属性的真冲突（同槽位重复声明，或声明与 `Ignore` 并存）报 `NCMAP_F59`（Error）；来源槽/变换槽各只允许一次的字段段内重复报 `NCMAP_F70`（Error）——合法组合清单（如 `From` + `Mask` 叠用）见上文三段式与双模式节
+- True conflicts on the same anchor property (duplicate declarations in the same slot, or simultaneous declaration and `Ignore`) trigger `NCMAP_F59` (**Error**); duplicate field segments within the same source slot or transform slot trigger `NCMAP_F70` (**Error**) — valid combinations (e.g., `From` + `Mask`) are listed in the Three-Part and Dual Modes sections above.
 
-- Fluent 类型对 **享受 ORM 投影加速**：`AsDto` 经运行时注册表双读做**逐声明翻译判定**，纯可翻译声明（来源声明/Ignore 等价）走 SQL 侧投影；`Mask`/`Convert`/`FromJson`/`AfterMapping`/`BeforeMapping`/`MapWhen`/`FromSource`/`MapSubclass` 一律强制降级（内存映射全语义；MapSubclass 为 isinst 分派链，分类 SubclassDispatch）；`MapCtorParam` 不触发降级（不进入不可翻译分类集）。详见 [ORM 降级机制 §2.3](../../explanation/orm-degradation.md) 与各 ORM how-to 的「Fluent DTO 支持现状」节
+- Fluent type pairs **benefit from ORM projection acceleration**: `AsDto` performs **per-declaration translation evaluation** via dual reads against the runtime registry. Purely translatable declarations (source declarations, `Ignore`, etc.) execute on the SQL side; `Mask`/`Convert`/`FromJson`/`AfterMapping`/`BeforeMapping`/`MapWhen`/`FromSource`/`MapSubclass` force full memory mapping (full semantic fidelity; `MapSubclass` uses `isinst` dispatch chains, categorized as `SubclassDispatch`); `MapCtorParam` does *not* trigger degradation (it’s excluded from the non-translatable category set). See [ORM Degradation Mechanism §2.3](../../explanation/orm-degradation.md) and the “Fluent DTO Support Status” section in each ORM how-to guide.
 
-## 编译期诊断（NCMAP\_F 系列）全族索引
+## Compile-Time Diagnostics (NCMAP_F Series) Full Index
 
-| 错误码         | 场景                                                                                                                    |
-| ----------- | --------------------------------------------------------------------------------------------------------------------- |
-| `NCMAP_F02` | lambda 引用的属性在类型上不存在                                                                                                   |
-| `NCMAP_F04` | lambda 根不是参数（局部变量/静态类引用）                                                                                              |
-| `NCMAP_F05` | lambda 含 null 条件访问 `?.`                                                                                               |
-| `NCMAP_F06` | lambda 含索引器访问 `[]`                                                                                                    |
-| `NCMAP_F07` | lambda 含方法调用 `()`                                                                                                     |
-| `NCMAP_F08` | Configure 方法体含动态配置语句（if/for/foreach/while/switch/try/三元/赋值/局部变量，仅允许纯链式静态调用）                                          |
-| `NCMAP_F11` | 同一 (S,T) 对被 `[MapFrom]` 与 Fluent 双声明（Error，双位置互指，两侧均不生成）                                                              |
-| `NCMAP_F12` | AfterMapping 目标方法为 private（Error）                                                                                     |
-| `NCMAP_F14` | AfterMapping 目标不是可静态解析的方法组（Error）                                                                                     |
-| `NCMAP_F15` | `[MapperConfig]` 类内没有匹配签名的方法（提示入口约定）                                                                                  |
-| `NCMAP_F16` | 同一 (S,T) 对在 Fluent 通道内重复声明（Error，每处声明各报一条且消息列出全部冲突方 Mapper 类名；全部冲突声明均不生成映射方法）                                         |
-| `NCMAP_F17` | 同字段段 `Ignore` + `ConvertBack` 矛盾（Error，Ignore 使属性不入候选，反向写永远不会执行）                                                      |
-| `NCMAP_F18` | `ConvertBack` 实体侧反向写回点不存在（同名与扁平化解析均未命中，Error）                                                                         |
-| `NCMAP_F19` | `ConvertBack` 转换器为 private/protected（Error，生成代码同程序集不可见）                                                              |
-| `NCMAP_F20` | `ConvertBack` 转换器为闭包（捕获外层状态）/局部函数/实例绑定（Error；无捕获内联 lambda 已放行，转录进生成代码）                                                                 |
-| `NCMAP_F21` | `ConvertBack` 转换器签名不匹配四形态模板（T0/T1/T2/T3；泛型方法/可选参/params/ref 排除，Error）                                                 |
-| `NCMAP_F22` | `ConvertBack` 锚点属性无 public setter 或 init 访问器（Warning，声明将被物化阶段忽略；改 public/init setter 或用特性通道实体侧 `[ConvertBack]`） |
-| `NCMAP_F23` | 同字段段 `Ignore` + `Convert` 矛盾（Error，Ignore 使属性不入候选，正向写永远不会执行）                                                      |
-| `NCMAP_F24` | `Convert` 源侧不可达（同名/扁平化/`[MapProperty]` 反向查找均未命中，Error，fail-fast；特性侧无源走 default 调用为通道边界差异）            |
-| `NCMAP_F25` | `Convert` 转换器为 private/protected（Error，生成代码同程序集不可见）                                                              |
-| `NCMAP_F26` | `Convert` 转换器为闭包（捕获外层状态）/局部函数/实例绑定（Error；无捕获内联 lambda 已放行，转录进生成代码）                                                                 |
-| `NCMAP_F27` | `Convert` 转换器签名不匹配四形态模板（T0/T1/T2/T3；泛型方法/可选参/params/ref 排除，Error）                                                 |
-| `NCMAP_F28` | `Convert` 锚点属性无 public setter 或 init 访问器（Warning，声明将被物化阶段忽略）                                                    |
-| `NCMAP_F29` | 主链声明×FromSource 绑定同 dest 冲突 / 同子源多绑定冲突（Error，一个属性只能由一个源供给；同子源组内仅路径承载型来源声明（`From`/`FromSource` 速记）与 `MapTree`、`Convert` 计数，`Mask`/`FromJson` 修饰型附着不入计数）                                  |
-| `NCMAP_F30` | FromSource 块内禁止 `ConvertBack`（Error，FromSource 绑定仅正向映射，无反向写回落点）                                                          |
-| `NCMAP_F31` | FromSource 块内禁止对级禁用自动匹配开关（Error，子源字段全显式声明，块上下文无自动包含可禁）                                                        |
-| `NCMAP_F32` | FromSource 块内禁止 `AfterMapping`（Error，生成的 Compose 管线无钩子注入口，声明永不执行）                                                      |
-| `NCMAP_F35` | `BeforeMapping` 目标方法为 `private`（Error，跨类不可访问）                                                                                   |
-| `NCMAP_F36` | `BeforeMapping` 目标不是可静态解析的方法组引用（lambda/闭包/捕获变量，Error）                                                                         |
-| `NCMAP_F37` | 目标类型经带参/init-only 构造器构造（构造与赋值不可分，BeforeMapping 无插入点，Error；双侧同报）                                                               |
-| `NCMAP_F38` | FromSource 块内禁止 `BeforeMapping`（Error，Compose 管线无钩子注入口，声明永不执行）                                                                       |
-| `NCMAP_F39` | 同一映射对双通道声明同类生命周期钩子（Before×Before / After×After，Error；交叉组合不冲突）                                                                   |
-| `NCMAP_F40` | `MapWhen` 形态 A 谓词方法组契约失败（不可解析/非静态/可见性不足/签名不符/缺隐式转换，Error）                                                                     |
-| `NCMAP_F41` | `MapWhen` 形态 B 内联 lambda 捕获变量或访问私有成员（转录禁令，Error）                                                                                  |
-| `NCMAP_F42` | `MapWhen` 形态 B 内联 lambda 含语句体或白名单外节点（转录禁令，Error）                                                                                   |
-| `NCMAP_F43` | `MapWhen` 锚点字段无可守卫的映射（无同名源且无显式 `From`，或被静态 `Ignore` 排除，Error，守卫永不生效）                                                                 |
-| `NCMAP_F44` | 同一属性重复声明 `MapWhen`（单条件，Error；负向过滤用谓词取反）                                                                                             |
-| `NCMAP_F45` | 主链 `MapWhen` 锚点属性仅由 FromSource 跨源覆盖（Compose 无发射落点，Error；块内声明合法）                                                                       |
-| `NCMAP_F51` | `MapCtorParam` 绑定源属性不存在或无公共可读 getter（Error，fail-fast）                                                                                 |
-| `NCMAP_F52` | `MapCtorParam` 目标公共构造器无该形参（消息列出可用参数名，Error；ByRef/指针不可绑定）                                                                         |
-| `NCMAP_F53` | `MapCtorParam` 重复绑定或与显式 `From` 条目同形参矛盾（Error，fail-fast）                                                                                   |
-| `NCMAP_F54` | 多等权构造器并列（Info 提示：选器静默按参数数量裁决，声明绑定可显式消解）                                                                                     |
-| `NCMAP_F59` | 同一锚点属性的真冲突（Error，2026-10-09 语义改写：原"后写覆盖先写（警告）"收窄为"仅真冲突报错"——同槽位重复声明或映射声明与 Ignore 并存直接拒绝；保留其一或按上文合法组合清单叠用） |
-| `NCMAP_F60` | Fluent 链上出现未识别的终端方法名（可编译但非终端，如三段式消费适配落地前的未知调用，Warning，该节点声明被跳过；主链场景整条链丢弃） |
-| `NCMAP_F64` | `Format` 目标属性非 `string`（Error，格式化输出须为文本属性）                                                                                          |
-| `NCMAP_F65` | `Format` 源属性不可达/非 `IFormattable`（Error，支持 DateTime/DateTimeOffset/TimeSpan/Guid/数值/枚举含 Nullable 包装）                                       |
-| `NCMAP_F66` | `Format` 与 `Convert` 同锚点（Error，二选一）                                                                                                         |
-| `NCMAP_F67` | `Format` 反向派生命中且未标 `ConvertBack`（Warn——反向跳过该属性不赋值；往返需补 `ConvertBack`，详见 [format](format.md)）                                        |
-| `NCMAP_F68` | Member 字段段无任何跟随声明（裸 `.Member(...)`，Warning——补来源（`From`/`FromSource`）、忽略（`Ignore`）或变换（`Mask`/`Format` 等）） |
-| `NCMAP_F69` | 字段段省略来源且源类型（或 FromSource 子源）无同名成员（Error——旧字段级写法该声明静默消失，Member 三段式显式报错；补 `From` 指定来源） |
-| `NCMAP_F70` | 同一属性重复声明（同槽位重复——来源槽/变换槽各只允许一次，Error，报告首个与重复的声明种类；保留其一） |
-| `NCMAP_F71` | `MapWhen` 整源形态类型参数既不匹配目标属性类型也不匹配源类型（Error——整源形态写 `MapWhen<源类型>(...)`，字段值形态省略类型参数） |
+| Error Code    | Scenario                                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `NCMAP_F02`   | A property referenced in a lambda does not exist on the type.                                                               |
+| `NCMAP_F04`   | The root of the lambda is not a parameter (i.e., not a local variable or static class reference).                         |
+| `NCMAP_F05`   | The lambda contains a null-conditional access (`?.`).                                                                     |
+| `NCMAP_F06`   | The lambda contains an indexer access (`[]`).                                                                             |
+| `NCMAP_F07`   | The lambda contains a method call (`()`).                                                                                 |
+| `NCMAP_F08`   | The `Configure` method body contains dynamic configuration statements (e.g., `if`, `for`, `foreach`, `while`, `switch`, `try`, ternary operators, assignments, or local variables); only pure static chained calls are allowed. |
+| `NCMAP_F11`   | The same `(S,T)` pair is declared both via `[MapFrom]` and Fluent configuration (Error: mutual location references; no mapping method is generated on either side). |
+| `NCMAP_F12`   | The target method for `AfterMapping` is `private` (Error).                                                                |
+| `NCMAP_F14`   | The target of `AfterMapping` is not a statically resolvable method group (Error).                                         |
+| `NCMAP_F15`   | No method with a matching signature exists inside a class marked with `[MapperConfig]` (hint: entry-point convention).  |
+| `NCMAP_F16`   | The same `(S,T)` pair is redundantly declared within the Fluent pipeline (Error: each declaration reports separately, listing all conflicting mapper class names; no mapping method is generated for any conflicting declaration). |
+| `NCMAP_F17`   | Conflict between `Ignore` and `ConvertBack` on the same field segment (Error: `Ignore` excludes the property from candidates, so reverse write-back never executes). |
+| `NCMAP_F18`   | The reverse write-back point for `ConvertBack` does not exist on the entity side (neither name-matching nor flattened resolution succeeds; Error). |
+| `NCMAP_F19`   | The `ConvertBack` converter is `private`/`protected` (Error: generated code would be inaccessible from the same assembly). |
+| `NCMAP_F20`   | The `ConvertBack` converter is a closure (capturing outer state), a local function, or instance-bound (Error; uncaptured inline lambdas are permitted and transcribed into generated code). |
+| `NCMAP_F21`   | The `ConvertBack` converter’s signature does not match the four-form template (`T0`/`T1`/`T2`/`T3`; generic methods, optional parameters, `params`, `ref`/`out` are excluded; Error). |
+| `NCMAP_F22`   | The anchor property for `ConvertBack` lacks a `public` setter or `init` accessor (Warning: the declaration will be ignored during materialization; change to `public`/`init` setter or use the attribute-based `[ConvertBack]` on the entity side). |
+| `NCMAP_F23`   | Conflict between `Ignore` and `Convert` on the same field segment (Error: `Ignore` excludes the property from candidates, so forward write never executes). |
+| `NCMAP_F24`   | The source side for `Convert` is unreachable (name-matching, flattening, or reverse lookup via `[MapProperty]` all fail; Error, fail-fast; note: attribute-side missing sources fall back to `default`, reflecting channel boundary differences). |
+| `NCMAP_F25`   | The `Convert` converter is `private`/`protected` (Error: generated code would be inaccessible from the same assembly). |
+| `NCMAP_F26`   | The `Convert` converter is a closure (capturing outer state), a local function, or instance-bound (Error; uncaptured inline lambdas are permitted and transcribed into generated code). |
+| `NCMAP_F27`   | The `Convert` converter’s signature does not match the four-form template (`T0`/`T1`/`T2`/`T3`; generic methods, optional parameters, `params`, `ref`/`out` are excluded; Error). |
+| `NCMAP_F28`   | The anchor property for `Convert` lacks a `public` setter or `init` accessor (Warning: the declaration will be ignored during materialization). |
+| `NCMAP_F29`   | Conflicts in main-chain `FromSource` bindings targeting the same destination / multiple bindings to the same sub-source (Error: one property can only be supplied by one source; within the same sub-source group, only path-bearing declarations (`From`/`FromSource` shorthands), `MapTree`, and `Convert` are counted; modifier attachments like `Mask`/`FromJson` are excluded from counting). |
+| `NCMAP_F30`   | `ConvertBack` is prohibited inside a `FromSource` block (Error: `FromSource` bindings support only forward mapping; no reverse write-back point exists). |
+| `NCMAP_F31`   | Disabling auto-matching switches is prohibited at the peer level inside a `FromSource` block (Error: all sub-source fields must be explicitly declared; the block context has no implicit inclusion scope to disable). |
+| `NCMAP_F32`   | `AfterMapping` is prohibited inside a `FromSource` block (Error: the generated `Compose` pipeline has no hook injection points; such declarations never execute). |
+| `NCMAP_F35`   | The target method for `BeforeMapping` is `private` (Error: inaccessible across classes). |
+| `NCMAP_F36`   | The target of `BeforeMapping` is not a statically resolvable method group (e.g., lambda, closure, or captured variable; Error). |
+| `NCMAP_F37`   | The target type is constructed via a parameterized or `init-only` constructor (construction and assignment cannot be separated; thus, no insertion point exists for `BeforeMapping`; Error — reported on both sides). |
+| `NCMAP_F38`   | `BeforeMapping` is prohibited inside a `FromSource` block (Error: the `Compose` pipeline has no hook injection points; such declarations never execute). |
+| `NCMAP_F39`   | The same mapping pair declares identical lifecycle hooks via both channels (e.g., `Before`×`Before` or `After`×`After`; Error; cross-combinations do not conflict). |
+| `NCMAP_F40`   | The predicate method group contract for `MapWhen` form A fails (unresolvable, non-static, insufficient visibility, signature mismatch, or missing implicit conversion; Error). |
+| `NCMAP_F41`   | The inline lambda in `MapWhen` form B captures variables or accesses private members (transcription prohibition; Error). |
+| `NCMAP_F42`   | The inline lambda in `MapWhen` form B contains statement bodies or disallowed AST nodes (transcription prohibition; Error). |
+| `NCMAP_F43`   | The anchor field for `MapWhen` has no guardable mapping (no same-name source and no explicit `From`, or excluded by static `Ignore`; Error — the guard never activates). |
+| `NCMAP_F44`   | Duplicate `MapWhen` declarations on the same property (single condition; Error; use predicate negation for negative filtering). |
+| `NCMAP_F45`   | The main-chain `MapWhen` anchor property is overridden solely by `FromSource` cross-source binding (the `Compose` pipeline has no emission landing point; Error; declarations inside the block remain valid). |
+| `NCMAP_F51`   | The source property bound by `MapCtorParam` does not exist or lacks a public readable getter (Error, fail-fast). |
+| `NCMAP_F52`   | The target public constructor does not declare the corresponding parameter (message lists available parameter names; Error; `ByRef`/pointers are not bindable). |
+| `NCMAP_F53`   | Duplicate binding or conflict with an explicit `From` entry for the same parameter (Error, fail-fast). |
+| `NCMAP_F54`   | Multiple constructors of equal precedence coexist (Info hint: selector silently resolves by parameter count; explicit binding declarations can resolve ambiguity). |
+| `NCMAP_F59`   | True conflict on the same anchor property (Error; semantic revision as of 2026-10-09: original “later-write-overrides-earlier-write (Warning)” narrowed to “only true conflicts trigger errors” — i.e., duplicate declarations in the same slot or simultaneous mapping + `Ignore` declarations are rejected outright; retain only one, or combine per the above list of valid combinations). |
+| `NCMAP_F60`   | An unrecognized terminal method name appears in the Fluent chain (compiles but is not a known terminal — e.g., unknown calls before three-stage consumption adapters are fully implemented; Warning — that node’s declaration is skipped; entire chain discarded in main-chain scenarios). |
+| `NCMAP_F64`   | The target property for `Format` is not of type `string` (Error: formatted output must be textual). |
+| `NCMAP_F65`   | The source property for `Format` is unreachable or not `IFormattable` (Error: supported types include `DateTime`, `DateTimeOffset`, `TimeSpan`, `Guid`, numeric types, enums, and their `Nullable<T>` wrappers). |
+| `NCMAP_F66`   | `Format` and `Convert` are declared on the same anchor (Error: choose one). |
+| `NCMAP_F67`   | Reverse projection for `Format` is hit but `ConvertBack` is not annotated (Warning — reverse assignment for this property is skipped; round-trip requires `ConvertBack`; see [format](format.md)). |
+| `NCMAP_F68`   | A `Member` field segment has no subsequent declaration (bare `.Member(...)`; Warning — add a source (`From`/`FromSource`), ignore (`Ignore`), or transformation (`Mask`/`Format`, etc.)). |
+| `NCMAP_F69`   | Source is omitted in a field segment and the source type (or `FromSource` sub-source) has no member with the same name (Error — legacy field-level syntax silently dropped such declarations; the explicit three-stage `Member` syntax now raises an error; supply `From` to specify the source). |
+| `NCMAP_F70`   | Duplicate declaration on the same property (duplicate in the same slot — source slot and transform slot each allow only one declaration; Error — reports the first and duplicate declaration kinds; retain only one). |
+| `NCMAP_F71`   | For the whole-source form of `MapWhen`, the type argument neither matches the target property type nor the source type (Error — whole-source form writes `MapWhen<SourceType>(...)`; field-value form omits the type argument). |
 
-> 注 1：`NCMAP019`（Dto 命名启发式提示"未标注 \[MapFrom]"）对 **Fluent DTO 自动豁免**：Fluent 类型对被源生成器登记后不再触发该提示（双通道混合工程同样免报，未声明的普通 DTO 负向不放宽）；删除对应 Fluent 声明即恢复提示（增减可增量验证）。
-> 注 2：`NCMAP_F46`–`NCMAP_F50`（MapSubclass 族）逐码见 [terminals](terminals.md) 的 MapSubclass 专节诊断表；`NCMAP_F55`–`NCMAP_F58`/`NCMAP_F62`/`NCMAP_F63`（lambda 形态与链解析治理族）逐码见 [诊断规则](../../diagnostics/rules.md) 主表。
-> 注 3：特性侧双通道解析族 `NCMAP038/039/040`（`[BeforeMapping]`/`[AfterMapping]` 钩子方法不可解析/签名不符/重载歧义，镜像 NCMAP035/036/037 的 Convert 族）与 `NCMAP041`（`[MapWhen]` 谓词解析失败）触发条件见 [terminals](terminals.md)/[hooks](hooks.md) 各专节诊断表；完整条目见 [诊断规则](../../diagnostics/rules.md)。
+> Note 1: `NCMAP019` (“DTO naming heuristic suggests missing `[MapFrom]`”) **automatically exempts Fluent DTOs**: Once a Fluent type is registered by the source generator, this diagnostic is suppressed (hybrid attribute+Fluent projects are also exempt; unannotated plain DTOs remain subject to negative checks without relaxation). Removing the corresponding Fluent declaration restores the diagnostic (additions/removals support incremental validation).
+> Note 2: `NCMAP_F46`–`NCMAP_F50` (`MapSubclass` family) are documented individually in the `MapSubclass`-specific diagnostics table under [terminals](terminals.md); `NCMAP_F55`–`NCMAP_F58`/`NCMAP_F62`/`NCMAP_F63` (lambda forms and chain-parsing governance family) are documented individually in the main diagnostics rules table at [diagnostics/rules.md](../../diagnostics/rules.md).
+> Note 3: Attribute-side dual-channel parsing diagnostics `NCMAP038`/`039`/`040` (`[BeforeMapping]`/`[AfterMapping]` hook methods unresolved/signature mismatch/overload ambiguity — mirror `NCMAP035`/`036`/`037`’s `Convert` family) and `NCMAP041` (`[MapWhen]` predicate resolution failure) are detailed in their respective dedicated sections: [terminals](terminals.md) and [hooks](hooks.md); full entries appear in [diagnostics/rules.md](../../diagnostics/rules.md).
 
-## 配套示例
+## Companion Examples
 
-可运行演示位于 `samples/NCMapper.Samples/`（场景 101-107、109，`dotnet run --scenario N`）：
+Runnable demonstrations are located in `samples/NCMapper.Samples/` (scenarios 101–107, 109; run with `dotnet run --scenario N`):
 
 ```bash
 cd samples/NCMapper.Samples
-dotnet run --scenario 101   # Fluent 基础链：Member.From/Ignore/Mask/AfterMapping、MapTree、对级 NoAutoMatch、字段级 NoAutoInclude、Tree、索引段
-dotnet run --scenario 102   # Fluent 转换：Convert/ConvertBack 四形态、配对、豁免门可选参、FromJson、实体侧锚点族
-dotnet run --scenario 103   # Fluent FromSource：速记/分组块、块内 Mask/FromJson、顺序覆盖、双面向
-dotnet run --scenario 104   # Fluent 生命周期钩子：BeforeMapping/AfterMapping（Fluent + 类级特性双侧）、相位序、跨对签名过滤
-dotnet run --scenario 105   # Fluent 条件守卫：MapWhen 四形态同链、[MapWhen] 特性侧
-dotnet run --scenario 106   # Fluent 构造器形参绑定：MapCtorParam 双形态、record 边界澄清、MapList 元素级
-dotnet run --scenario 107   # Fluent 多态子类型映射：MapSubclass 四族分派、基类兜底、反向子类对、[MapSubclass] 特性侧
-dotnet run --scenario 109   # Compose 运行时元数据（RuntimeComposeMapping）+ 新语法叠加：跨型 From、From+Format+Mask（FormatThenMask）、From+Mask+MapWhen
+dotnet run --scenario 101   # Fluent basic chaining: Member.From/Ignore/Mask/AfterMapping, MapTree, per-type NoAutoMatch, per-field NoAutoInclude, Tree, index segments
+dotnet run --scenario 102   # Fluent conversions: Convert/ConvertBack in four forms, pairing, optional guard parameters, FromJson, entity-side anchor families
+dotnet run --scenario 103   # Fluent FromSource: shorthands/grouped blocks, Mask/FromJson inside blocks, order-based override, bidirectional support
+dotnet run --scenario 104   # Fluent lifecycle hooks: BeforeMapping/AfterMapping (both Fluent and class-level attributes), phase ordering, cross-pair signature filtering
+dotnet run --scenario 105   # Fluent conditional guards: MapWhen in four forms within the same chain, [MapWhen] attribute support
+dotnet run --scenario 106   # Fluent constructor parameter binding: MapCtorParam in two forms, record boundary clarifications, MapList at element level
+dotnet run --scenario 107   # Fluent polymorphic subtype mapping: MapSubclass with four dispatch families, base-class fallback, reverse subclass pairs, [MapSubclass] attribute support
+dotnet run --scenario 109   # Compose runtime metadata (RuntimeComposeMapping) + new syntax overlays: cross-type From, From+Format+Mask (FormatThenMask), From+Mask+MapWhen
 ```
 
-本文示例代码与 samples 单点同源（`[!code-csharp]` 引用），改动以 samples 为准。
+The example code in this article shares a single source of truth with the `samples` directory (referenced via `[!code-csharp]`). Changes should be made in the `samples` directory.
 
-## 下一步
+## Next Steps
 
-- 基础特性映射：[declarative/basics](../declarative/basics.md)
-- 点路径与嵌套：[mapping/dot-path](../mapping/dot-path.md)
-- 脱敏：[infrastructure/masking](../infrastructure/masking.md)
-- 诊断规则：[diagnostics/rules](../../diagnostics/rules.md)（数字族全表 + F 族分页转指）
-- 跨面对照：[api-comparison](../../reference/api-comparison.md)
+- Declarative basic mapping: [declarative/basics](../declarative/basics.md)
+- Dot-path notation and nesting: [mapping/dot-path](../mapping/dot-path.md)
+- Data masking: [infrastructure/masking](../infrastructure/masking.md)
+- Diagnostic rules: [diagnostics/rules](../../diagnostics/rules.md) (complete numeric-family table + F-family paginated navigation)
+- Cross-API comparison: [api-comparison](../../reference/api-comparison.md)

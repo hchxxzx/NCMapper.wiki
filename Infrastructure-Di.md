@@ -1,34 +1,27 @@
----
-wiki-id: how-to/infrastructure/di
-涉及诊断码: （无）
-库版本: v1.0.0+
-更新时间: 2026-09-15
----
+# DI Integration and Configuration
 
-# DI 集成与配置
+## Overview
 
-## 概述
+NCMapper supports registration into the .NET DI container via `IServiceCollection.AddNCMapper()`, enabling injection and use of the `IMapper` interface. It supports custom configuration via `NCMapperOptions` (e.g., deep-copy strategy, recursion depth) and binding configuration from `IConfiguration`.
 
-NCMapper 支持通过 `IServiceCollection.AddNCMapper()` 注册到 .NET DI 容器，注入 `IMapper` 接口使用。支持 `NCMapperOptions` 自定义配置（深拷贝策略、递归深度等），以及从 `IConfiguration` 绑定配置。
-
-核心 API：`services.AddNCMapper()` / `services.AddNCMapper(opts => { ... })` / `services.AddNCMapper(configuration)` / `IMapper`
+Core APIs: `services.AddNCMapper()` / `services.AddNCMapper(opts => { ... })` / `services.AddNCMapper(configuration)` / `IMapper`
 
 ---
 
-## 1. 基本注册
+## 1. Basic Registration
 
-### 用法
+### Usage
 
-[!code-csharp[通用宿主 DI 注册完整形态](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
+[!code-csharp[Full DI registration in a generic host](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
 
-**要点**：
+**Key points**:
 
-- `AddNCMapper()` 注册 `IMapper` 为单例（Singleton）
-- `IMapper` 接口与静态 `Mapper` 类行为完全一致
-- `IMapper.Map<T, U>(src)` 接口与 `Mapper.Map<T, U>(src)` 行为完全一致
-- 适用于 ASP.NET Core、Worker Service 等依赖注入场景
+- `AddNCMapper()` registers `IMapper` as a singleton.
+- The `IMapper` interface behaves identically to the static `Mapper` class.
+- The interface method `IMapper.Map<T, U>(src)` behaves identically to `Mapper.Map<T, U>(src)`.
+- Suitable for dependency-injection scenarios such as ASP.NET Core and Worker Services.
 
-### IMapper 接口
+### IMapper Interface
 
 ```csharp
 public interface IMapper
@@ -39,69 +32,69 @@ public interface IMapper
     void Map<TSource, TTarget>(TSource source, TTarget target, Action<TSource, TTarget>? action);
     List<TTarget>? MapList<TSource, TTarget>(IEnumerable<TSource> sources);
     List<TTarget>? MapList<TSource, TTarget>(IEnumerable<TSource> sources, Action<TSource, TTarget>? action);
-    TTarget? Compose<TTarget>(params object[] sources);  // 实现为 params object[]，无 primarySource 参数
+    TTarget? Compose<TTarget>(params object[] sources);  // Implemented as params object[], no primarySource parameter
     TTarget? DeepCopy<T>(T source);
-    TTarget? DeepCopy<TTarget>(object source);  // 此重载实现中不存在，异类深拷贝请用 Mapper.DeepCopy<TSource, TTarget>
+    TTarget? DeepCopy<TTarget>(object source);  // This overload does not exist; for cross-type deep copy, use Mapper.DeepCopy<TSource, TTarget>
 }
 ```
 
 ---
 
-## 2. NCMapperOptions 配置
+## 2. NCMapperOptions Configuration
 
-### 用法
+### Usage
 
-[!code-csharp[AddNCMapper(options 回调)注册自定义配置（可运行包装）](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapperWithOptions)]
+[!code-csharp[Register custom configuration using AddNCMapper(options callback) — runnable wrapper](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapperWithOptions)]
 
-### 配置选项
+### Configuration Options
 
-| 选项 | 类型 | 默认值 | 说明 |
+| Option | Type | Default Value | Description |
 |---|---|---|---|
-| `ValidationEnabled` | `bool` | `true` | 是否启用映射验证 |
-| `TraceEnabled` | `bool` | `false` | 是否启用映射诊断 Trace |
-| `MaxRecursionDepth` | `int` | `64` | 映射 / 深拷贝递归深度上限（防止栈溢出） |
-| `MaxInlineDepth` | `int` | `5` | 表达式树构建时的最大内联深度 |
-| `TraceOutput` | `TextWriter?` | `null`（用 `Console.Out`） | Trace 输出目标；`TextWriter` 无法从 JSON 绑定，仅代码配置 |
-| `DeepCopyStrategy` | `DeepCopyStrategy` | `Fast` | 深拷贝策略（Fast / ExpressionTree / Json） |
-| `EFCoreProjectionAsNoTrackingDefault` | `static bool` | `true` | EF Core AsDto 投影默认 `AsNoTracking`；可全局关闭 |
+| `ValidationEnabled` | `bool` | `true` | Enables mapping validation. |
+| `TraceEnabled` | `bool` | `false` | Enables mapping diagnostic tracing. |
+| `MaxRecursionDepth` | `int` | `64` | Maximum recursion depth for mapping/deep copying (prevents stack overflow). |
+| `MaxInlineDepth` | `int` | `5` | Maximum inline depth during expression tree construction. |
+| `TraceOutput` | `TextWriter?` | `null` (defaults to `Console.Out`) | Destination for trace output; `TextWriter` cannot be bound from JSON — only configurable in code. |
+| `DeepCopyStrategy` | `DeepCopyStrategy` | `Fast` | Deep-copy strategy (`Fast` / `ExpressionTree` / `Json`). |
+| `EFCoreProjectionAsNoTrackingDefault` | `static bool` | `true` | Whether EF Core AsDto projections default to `AsNoTracking`; can be disabled globally. |
 
-> `EFCoreProjectionAsNoTrackingDefault` 是 `static` 属性，修改影响全局 EF Core 投影行为（非 per-container 隔离，不随 DI 容器隔离）。
+> `EFCoreProjectionAsNoTrackingDefault` is a `static` property. Modifying it affects global EF Core projection behavior (not isolated per DI container — not container-scoped).
 
-### DeepCopyStrategy 枚举
+### DeepCopyStrategy Enumeration
 
 ```csharp
 public enum DeepCopyStrategy
 {
     /// <summary>
-    /// Fast 策略（默认）— 高性能，支持循环引用（Acyclic 零检测 + Cyclic/Unknown 完整检测），不保持 DAG 共享引用。
+    /// Fast strategy (default) — high performance, supports circular references (Acyclic zero-detection + full Cyclic/Unknown detection), but does *not* preserve DAG reference sharing.
     /// </summary>
     Fast,
 
     /// <summary>
-    /// ExpressionTree 策略 — 含循环引用检测，安全优先。
+    /// ExpressionTree strategy — includes circular-reference detection, prioritizes safety.
     /// </summary>
     ExpressionTree,
 
     /// <summary>
-    /// JSON 策略 — 序列化+反序列化，兼容性兜底。
+    /// JSON strategy — serialization + deserialization, fallback for compatibility.
     /// </summary>
     Json
 }
 ```
 
-**要点**：
+**Key points**:
 
-- `MaxRecursionDepth` 控制映射和深拷贝的递归深度上限
-- `DeepCopyStrategy` 控制全局深拷贝策略（影响 `Mapper.DeepCopy` 和 `IMapper.DeepCopy`）
-- `ValidationEnabled` / `TraceEnabled` 控制验证与诊断开关
-- `TraceOutput` 指定 Trace 输出目标，仅代码配置（无法从 `appsettings.json` 绑定）
-- 实例级选项在 `AddNCMapper` 时一次性设置，运行时不可变；`EFCoreProjectionAsNoTrackingDefault` 为 `static` 全局开关
+- `MaxRecursionDepth` controls the maximum recursion depth for both mapping and deep copying.
+- `DeepCopyStrategy` controls the global deep-copy strategy (affects both `Mapper.DeepCopy` and `IMapper.DeepCopy`).
+- `ValidationEnabled` / `TraceEnabled` control validation and diagnostics toggles.
+- `TraceOutput` specifies the trace output destination — configurable only in code (cannot be bound from `appsettings.json`).
+- Instance-level options are set once during `AddNCMapper` and are immutable at runtime; `EFCoreProjectionAsNoTrackingDefault` is a `static` global toggle.
 
 ---
 
-## 3. 从 IConfiguration 绑定
+## 3. Binding from IConfiguration
 
-`AddNCMapper(IConfiguration)` 重载内部就是调用 `configuration.Bind(options)`，将配置节反序列化为 `NCMapperOptions` 的实例级属性。适用于 ASP.NET Core 等已构建好 `IConfiguration` 的场景。
+The `AddNCMapper(IConfiguration)` overload internally calls `configuration.Bind(options)` to deserialize a configuration section into instance-level properties of `NCMapperOptions`. This is suitable for environments like ASP.NET Core where `IConfiguration` is already built.
 
 ### appsettings.json
 
@@ -117,88 +110,88 @@ public enum DeepCopyStrategy
 }
 ```
 
-### 注册
+### Registration
 
 ```csharp
-// Program.cs（ASP.NET Core）
+// Program.cs (ASP.NET Core)
 var builder = WebApplication.CreateBuilder(args);
 
-// 从配置节 "NCMapper" 绑定
+// Bind from configuration section "NCMapper"
 builder.Services.AddNCMapper(builder.Configuration.GetSection("NCMapper"));
 
 var app = builder.Build();
 ```
 
-> 配置节名默认为 `NCMapper`。若你的配置节名不同，传入对应 `GetSection` 即可，例如 `configuration.GetSection("MyMapper")`。
+> The default configuration section name is `NCMapper`. If your section uses a different name, pass the corresponding `GetSection`, e.g., `configuration.GetSection("MyMapper")`.
 
-### 可绑定键
+### Bindable Keys
 
-| 配置键 | 类型 | 能否从配置绑定 |
+| Configuration Key | Type | Bindable from Configuration? |
 |---|---|---|
-| `ValidationEnabled` | `bool` | ✅ 可绑定 |
-| `TraceEnabled` | `bool` | ✅ 可绑定 |
-| `MaxRecursionDepth` | `int` | ✅ 可绑定 |
-| `MaxInlineDepth` | `int` | ✅ 可绑定 |
-| `DeepCopyStrategy` | `enum` | ✅ 可绑定（枚举名字符串：`Fast` / `ExpressionTree` / `Json`） |
-| `TraceOutput` | `TextWriter` | ❌ **无法绑定**：JSON 无对应类型，仅能在代码中赋值 |
-| `EFCoreProjectionAsNoTrackingDefault` | `static bool` | ❌ **无法绑定**：`static` 成员不被 `ConfigurationBinder.Bind` 处理，必须用 `Action` 重载设置 |
+| `ValidationEnabled` | `bool` | ✅ Yes |
+| `TraceEnabled` | `bool` | ✅ Yes |
+| `MaxRecursionDepth` | `int` | ✅ Yes |
+| `MaxInlineDepth` | `int` | ✅ Yes |
+| `DeepCopyStrategy` | `enum` | ✅ Yes (as string: `"Fast"` / `"ExpressionTree"` / `"Json"`) |
+| `TraceOutput` | `TextWriter` | ❌ **Not bindable**: No JSON equivalent type — must be assigned in code only. |
+| `EFCoreProjectionAsNoTrackingDefault` | `static bool` | ❌ **Not bindable**: `static` members are ignored by `ConfigurationBinder.Bind` — must be set via the `Action` overload. |
 
-### 两个绑定盲点（重要）
+### Two Binding Blind Spots (Important)
 
 ```csharp
-// ❌ 以下两项通过 appsettings.json 配置无效，会被静默忽略：
+// ❌ The following two settings are silently ignored when configured via appsettings.json:
 
-// 1. TraceOutput（TextWriter，JSON 无对应类型）
-//    → 改用 Action 重载：
+// 1. TraceOutput (TextWriter — no JSON representation)
+//    → Use the Action overload instead:
 builder.Services.AddNCMapper(o =>
 {
-    o.TraceOutput = Console.Out;   // 仅代码可设
+    o.TraceOutput = Console.Out;   // Settable only in code
 });
 
-// 2. EFCoreProjectionAsNoTrackingDefault（static 属性，Bind 只处理实例属性）
-//    → 改用 Action 重载（注意它是 static 属性）：
+// 2. EFCoreProjectionAsNoTrackingDefault (static property — Bind only processes instance properties)
+//    → Use the Action overload (note: it's a static property):
 builder.Services.AddNCMapper(o =>
 {
     NCMapperOptions.EFCoreProjectionAsNoTrackingDefault = false;
 });
 ```
 
-> 若同一调用既要绑定配置又要补充代码项，可叠加两个重载：先 `AddNCMapper(config.GetSection("NCMapper"))` 绑定，再 `AddNCMapper(o => { o.TraceOutput = ...; })` 补充——后者在前者的基础上修改同一个 `NCMapperOptions` 实例（最后一次设置生效）。
+> If you need both configuration binding *and* programmatic overrides in the same setup, chain the overloads: first call `AddNCMapper(config.GetSection("NCMapper"))` for binding, then `AddNCMapper(o => { o.TraceOutput = ...; })` for supplemental settings — the latter modifies the same `NCMapperOptions` instance (last assignment wins).
 
-### 其它配置源
+### Other Configuration Sources
 
-`IConfiguration` 支持多源叠加，因此以下来源同样生效：
+`IConfiguration` supports multi-source composition, so the following also apply:
 
-- **环境变量**：`NCMapper__MaxRecursionDepth=256`（双下划线表示分层）
-- **命令行**：`--NCMapper:DeepCopyStrategy=Json`
-- **用户机密 / 其它自定义配置提供程序**
+- **Environment variables**: `NCMapper__MaxRecursionDepth=256` (double underscore denotes nesting)
+- **Command line**: `--NCMapper:DeepCopyStrategy=Json`
+- **User secrets / other custom configuration providers**
 
-**要点**：
+**Key points**:
 
-- `AddNCMapper(IConfiguration)` 等价实现为 `AddNCMapper(opts => configuration.GetSection(...).Bind(opts))`
-- 配置节名默认 `NCMapper`，可自定义
-- 仅**实例级可读写属性**被绑定；`TraceOutput` 与 `static` 的 `EFCoreProjectionAsNoTrackingDefault` 必须走 `Action` 重载
-- 支持所有 .NET 配置源（`appsettings` / 环境变量 / 命令行 / 自定义提供程序）
+- `AddNCMapper(IConfiguration)` is functionally equivalent to `AddNCMapper(opts => configuration.GetSection(...).Bind(opts))`.
+- The default section name is `NCMapper`, but it’s customizable.
+- Only **instance-level read/write properties** are bound; `TraceOutput` and the `static` `EFCoreProjectionAsNoTrackingDefault` require the `Action` overload.
+- All standard .NET configuration sources are supported (`appsettings` / environment variables / command line / custom providers).
 
 ---
 
-## 4. 静态 Mapper 与 DI IMapper 的关系
+## 4. Relationship Between Static `Mapper` and DI `IMapper`
 
-| 维度 | 静态 `Mapper` | DI `IMapper` |
+| Dimension | Static `Mapper` | DI `IMapper` |
 |---|---|---|
-| 注册方式 | 无需注册 | `services.AddNCMapper()` |
-| 配置来源 | 全局静态 | DI 容器注入 |
-| 生命周期 | 进程级 | 单例（Singleton） |
-| 配置隔离 | 无（全局共享） | 无（全局共享，后注册覆盖先注册） |
-| 扩展方法 | ✅ `src.MapToXxxDto()` | ❌ 仅接口方法 |
-| 适用场景 | 控制台应用、简单场景 | ASP.NET Core、Worker Service |
+| Registration | Not required | `services.AddNCMapper()` |
+| Configuration source | Global static | Injected via DI container |
+| Lifetime | Process-scoped | Singleton |
+| Configuration isolation | None (globally shared) | None (globally shared — later registrations override earlier ones) |
+| Extension methods | ✅ `src.MapToXxxDto()` | ❌ Interface methods only |
+| Typical usage | Console apps, simple scenarios | ASP.NET Core, Worker Services |
 
-### 配置隔离示例（实现为进程级全局共享）
+### Configuration Isolation Example (Implemented as process-wide global sharing)
 
 ```csharp
-// ⚠️ AddNCMapper 的 options 直接写入全局静态（Mapper.* / DeepCopyProviderBase.Current），
-// 配置为进程级全局共享：后注册的容器覆盖先注册的配置，两个 mapper 不独立。
-// 如需真隔离：使用不同 AppDomain/进程，或等待未来实例化配置支持。
+// ⚠️ Options passed to AddNCMapper are written directly to global statics (e.g., Mapper.* / DeepCopyProviderBase.Current),
+// resulting in process-wide global sharing: later registrations overwrite earlier ones — mappers are *not* independent.
+// For true isolation: use separate AppDomains/processes, or await future support for per-instance configuration.
 var services1 = new ServiceCollection();
 services1.AddNCMapper(opts => opts.MaxRecursionDepth = 32);
 var mapper1 = services1.BuildServiceProvider().GetRequiredService<IMapper>();
@@ -206,20 +199,20 @@ var mapper1 = services1.BuildServiceProvider().GetRequiredService<IMapper>();
 var services2 = new ServiceCollection();
 services2.AddNCMapper(opts => opts.MaxRecursionDepth = 64);
 var mapper2 = services2.BuildServiceProvider().GetRequiredService<IMapper>();
-// 实际上 mapper1 与 mapper2 共享同一份进程级全局配置——后者（MaxRecursionDepth=64）覆盖前者，不独立。
+// In practice, mapper1 and mapper2 share the same process-wide global configuration — the latter (`MaxRecursionDepth=64`) overwrites the former; they are not independent.
 ```
 
 ---
 
-## 5. ASP.NET Core 集成
+## 5. ASP.NET Core Integration
 
-### 用法
+### Usage
 
 ```csharp
 // Program.cs
 var builder = WebApplication.CreateBuilder(args);
 
-// 注册 NCMapper
+// Register NCMapper
 builder.Services.AddNCMapper(opts =>
 {
     opts.MaxRecursionDepth = 32;
@@ -228,7 +221,7 @@ builder.Services.AddNCMapper(opts =>
 
 var app = builder.Build();
 
-// 在 Controller 中注入使用
+// Inject and use in Controller
 app.MapGet("/users/{id}", (int id, IMapper mapper, IUserService userService) =>
 {
     var entity = userService.Get(id);
@@ -238,31 +231,31 @@ app.MapGet("/users/{id}", (int id, IMapper mapper, IUserService userService) =>
 app.Run();
 ```
 
-**要点**：
+**Key points**:
 
-- `AddNCMapper()` 在 `ConfigureServices` 阶段注册
-- Controller/Handler 通过构造函数注入 `IMapper`
-- 单例注册，线程安全
+- `AddNCMapper()` is called during the `ConfigureServices` phase.
+- Controllers/handlers inject `IMapper` via constructor injection.
+- Registered as a singleton — thread-safe.
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：在 DI 场景下仍使用静态 Mapper.Map
+### Misuse 1: Using Static `Mapper.Map` in DI Scenarios
 
 ```csharp
-// ❌ 误用：在 DI 场景下使用静态 Mapper.Map
-// 如果有自定义配置，静态 Mapper.Map 不会继承 DI 配置
+// ❌ Misuse: Using static Mapper.Map in a DI context
+// Custom configuration applied via DI will *not* affect static Mapper.Map
 public class UserService
 {
     public UserDto GetUser(int id)
     {
         var entity = _repo.Get(id);
-        return Mapper.Map<UserEntity, UserDto>(entity);  // 不走 DI 配置
+        return Mapper.Map<UserEntity, UserDto>(entity);  // Ignores DI configuration
     }
 }
 
-// ✅ 正确：使用注入的 IMapper 实例
+// ✅ Correct: Use injected IMapper instance
 public class UserService
 {
     private readonly IMapper _mapper;
@@ -271,72 +264,72 @@ public class UserService
     public UserDto GetUser(int id)
     {
         var entity = _repo.Get(id);
-        return _mapper.Map<UserEntity, UserDto>(entity);  // 走 DI 配置
+        return _mapper.Map<UserEntity, UserDto>(entity);  // Honors DI configuration
     }
 }
 ```
 
-### 误用 2：AddNCMapper 多次注册
+### Misuse 2: Multiple Registrations of AddNCMapper
 
 ```csharp
-// ❌ 误用：多次调用 AddNCMapper
+// ❌ Misuse: Calling AddNCMapper multiple times
 services.AddNCMapper(opts => opts.MaxRecursionDepth = 32);
-services.AddNCMapper(opts => opts.MaxRecursionDepth = 64);  // 覆盖前一个
-// 最后一次注册生效，前面的配置被覆盖
+services.AddNCMapper(opts => opts.MaxRecursionDepth = 64);  // Overwrites the previous registration
+// Only the last registration takes effect; earlier configurations are overwritten
 
-// ✅ 正确：只注册一次
+// ✅ Correct: Register only once
 services.AddNCMapper(opts =>
 {
     opts.MaxRecursionDepth = 32;
-    // 所有配置在一个地方
+    // All configurations in one place
 });
 ```
 
-### 误用 3：IMapper 注册为 Scoped/Transient
+### Misuse 3: Registering IMapper as Scoped or Transient
 
 ```csharp
-// ❌ 误用：手动修改 IMapper 生命周期
-services.AddScoped<IMapper, NCMapperMapper>();  // 不应手动注册
-// AddNCMapper 已注册为 Singleton，手动注册会导致重复注册
+// ❌ Misuse: Manually overriding IMapper lifetime
+services.AddScoped<IMapper, NCMapperMapper>();  // Should NOT be manually registered
+// AddNCMapper already registers IMapper as a Singleton; manual registration causes duplication
 
-// ✅ 正确：使用 AddNCMapper，它已正确注册为 Singleton
+// ✅ Correct: Use AddNCMapper, which correctly registers IMapper as a Singleton
 services.AddNCMapper();
 ```
 
-> IMapper 是线程安全的，单例注册是正确选择。映射缓存是全局共享的，多线程并发访问安全。
+> `IMapper` is thread-safe; registering it as a Singleton is the correct choice. The mapping cache is globally shared and safe for concurrent access across multiple threads.
 
 ---
 
-## 小结
+## Summary
 
-| 能力 | API | 特性 |
+| Capability | API | Feature |
 |---|---|---|
-| 基本注册 | `services.AddNCMapper()` | Singleton |
-| 配置注册 | `services.AddNCMapper(opts => { ... })` | NCMapperOptions |
-| 配置绑定 | `services.AddNCMapper(configuration)` | 从 IConfiguration |
-| 映射接口 | `IMapper.Map<T, U>(src)` | 与静态 Mapper 行为一致 |
-| 深拷贝接口 | `IMapper.DeepCopy<T>(src)` | 走 DI 配置的策略 |
-| Compose 接口 | `IMapper.Compose<T>(p, ...)` | 多源合成 |
+| Basic Registration | `services.AddNCMapper()` | Registers as Singleton |
+| Configurable Registration | `services.AddNCMapper(opts => { ... })` | Accepts `NCMapperOptions` |
+| Configuration Binding | `services.AddNCMapper(configuration)` | Binds from `IConfiguration` |
+| Mapping Interface | `IMapper.Map<T, U>(src)` | Behaves identically to the static `Mapper` |
+| Deep Copy Interface | `IMapper.DeepCopy<T>(src)` | Uses DI-configured strategies |
+| Compose Interface | `IMapper.Compose<T>(p, ...)` | Composes from multiple sources |
 
 ---
 
-## 配套示例
+## Companion Sample
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 603
 ```
 
-核心示例源码（单点同源，`dotnet run --scenario` 可运行验证）：
+Core sample source code (single-point, same-origin; runnable and verifiable via `dotnet run --scenario`):
 
-[!code-csharp[DI 解析](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
+[!code-csharp[DI Resolution](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
 
-代码见 `samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs`，涵盖 DI 注册、IMapper 注入、映射使用等子场景。
+Source code resides in `samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs`, covering sub-scenarios such as DI registration, `IMapper` injection, and mapping usage.
 
 ---
 
-## 进一步阅读
+## Further Reading
 
-- 相关篇目：[验证与诊断](validation.md) · [基础映射](../declarative/basics.md)
-- 技术文档深挖：[DI 集成](../../reference/di-integration.md) §9
-- DI 源码：`src/NCMapper/NCMapperServiceExtensions.cs` · `src/NCMapper/NCMapperOptions.cs` · `src/NCMapper/IMapper.cs`
+- Related Topics: [Validation & Diagnostics](validation.md) · [Basic Mapping](../declarative/basics.md)
+- In-depth Technical Documentation: [DI Integration](../../reference/di-integration.md) §9
+- DI Source Code: `src/NCMapper/NCMapperServiceExtensions.cs` · `src/NCMapper/NCMapperOptions.cs` · `src/NCMapper/IMapper.cs`

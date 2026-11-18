@@ -1,115 +1,111 @@
----
-wiki-id: how-to/orm/dapper-advanced
-涉及诊断码: （无）
-库版本: v1.0.0+
-更新时间: 2026-09-15
----
+# Dapper Integration (Part II): Advanced Terminal Methods
 
-# Dapper 集成（二）：高级方法
+## Overview
 
-## 概述
+This article covers advanced terminal methods for Dapper integration: `ToDictionary`, `ToChunkDto`, `ToTreeList`, and `QueryMultiple`. These methods are invoked in a fluent chain after `AsDto<TEntity>()`, supporting dictionary mapping, chunked reading, hierarchical (tree) data, and multi-result-set scenarios.
 
-本篇覆盖 Dapper 集成的高级终端方法：`ToDictionary`、`ToChunkDto`、`ToTreeList` 和 `QueryMultiple`。这些方法在 `AsDto<TEntity>()` 后链式调用，覆盖字典映射、分批读取、树形数据和多结果集场景。
+Core APIs:  
+`.AsDto<T>().ToDictionary<TKey,TDto>(sql, param, keySelector)` /  
+`.ToChunkDto<TDto>(sql, param, size, action)` /  
+`.QueryMultiple(sql)`
 
-核心 API：`.AsDto<T>().ToDictionary<TKey,TDto>(sql, param, keySelector)` / `.ToChunkDto<TDto>(sql, param, size, action)` / `.QueryMultiple(sql)`
-
-> 终端族另有 `ToLookup()` / `ToLookupAsync()`（分组查找表，返回 `ILookup<TKey, TDto>`）与 `ToPagedList()` / `ToPagedListAsync()`（SQL 级分页，返回 `PagedList<TDto>`）：与上述终端宿主于同一选择器，单点用法与分页方言说明见 [Dapper（一）：Query 系列](dapper-query.md) §3（源码锚：DapperDtoSelector.cs:513/:543；DapperDtoSelector.Paging.cs:28/:65）。
+> The terminal family also includes `ToLookup()` / `ToLookupAsync()` (grouping lookup table, returning `ILookup<TKey, TDto>`) and `ToPagedList()` / `ToPagedListAsync()` (SQL-level pagination, returning `PagedList<TDto>`). These share the same selector as the above terminals; usage details and pagination dialects are covered in [Dapper (Part I): Query Series](dapper-query.md) §3 (source anchor: `DapperDtoSelector.cs:513/:543`; `DapperDtoSelector.Paging.cs:28/:65`).
 
 ---
 
-## 1. ToDictionary：映射为字典
+## 1. `ToDictionary`: Map to Dictionary
 
-### 用法
+### Usage
 
-将查询结果映射为字典，Key 由实体属性选择：
+Maps query results to a dictionary, where the key is selected from an entity property:
 
-[!code-csharp[Dapper 集成：using NCMapper.Dapper 与查询形态](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
+[!code-csharp[Dapper Integration: using NCMapper.Dapper and query patterns](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
 
-**要点**：
+**Key points**:
 
-- Key 选择器作用于 `TEntity`（源实体），非 `TDto`
-- 返回 `Dictionary<TKey, TDto>`
-- 如果有重复 Key，后者覆盖前者
-- 参数：`(sql, param, keySelector)` — keySelector 是 `Func<TEntity, TKey>`
+- The key selector operates on `TEntity` (the source entity), *not* `TDto`.
+- Returns `Dictionary<TKey, TDto>`.
+- If duplicate keys exist, later entries overwrite earlier ones.
+- Parameters: `(sql, param, keySelector)` — `keySelector` is of type `Func<TEntity, TKey>`.
 
-### 为什么 keySelector 作用于 Entity 而非 DTO？
+### Why does `keySelector` operate on `Entity` instead of `DTO`?
 
-因为 Dapper 的结果集先映射到 Entity（通过 TypeMap），再从 Entity 映射到 DTO。Key 选择在 Entity 阶段完成，避免 DTO 中找不到 Key 属性的情况。
-
----
-
-## 2. ToChunkDto：分批读取
-
-### 用法
-
-大数据量场景的分批回调，每批 size 条：
-
-[!code-csharp[Dapper 分批读取 ToChunkDto（每批 size 条回调累加）](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDto)]
-
-**要点**：
-
-- 大数据量场景下控制内存占用
-- 内部实现：SQL 分页 + 逐批读取
-- 有异步版本 `ToChunkDtoAsync`
-
-### 异步分批读取
-
-[!code-csharp[Dapper 异步分批读取 ToChunkDtoAsync](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDtoAsync)]
+Because Dapper first maps the result set to the entity (via `TypeMap`), then maps from the entity to the DTO. Key selection occurs at the entity stage to avoid cases where the key property is missing or inaccessible in the DTO.
 
 ---
 
-## 3. QueryMultiple：多结果集
+## 2. `ToChunkDto`: Chunked Reading
 
-### 用法
+### Usage
 
-一次执行多条 SQL，返回多结果集（实现为泛型 ValueTuple 重载，无 GridReader 形式）：
+Callback-based batch processing for large datasets, with each batch containing `size` items:
 
-[!code-csharp[Dapper QueryMultiple 双结果集解构](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple)]
+[!code-csharp[Dapper Chunked Reading: `ToChunkDto` (callback per batch of `size` items)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDto)]
 
-**要点**：
+**Key points**:
 
-- `QueryMultiple<TDto1, TDto2>(sql, param)` 返回 `(List<TDto1>, List<TDto2>)`，三结果集用三泛型重载
-- 按 DTO 类型顺序对应 SQL 结果集
-- 适合一次连接获取多组数据的场景（减少数据库往返）
+- Controls memory footprint in large-data scenarios.
+- Internally implemented via SQL pagination + sequential batch reads.
+- An asynchronous counterpart `ToChunkDtoAsync` is available.
 
-### 多结果集场景示例
+### Asynchronous Chunked Reading
 
-[!code-csharp[Dapper QueryMultiple 三结果集三泛型重载](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple3)]
-
-> 注意：每个结果集都映射为对应 DTO 列表（无 GridReader 逐行读取形式）；统计类标量结果请用独立查询
+[!code-csharp[Dapper Asynchronous Chunked Reading: `ToChunkDtoAsync`](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDtoAsync)]
 
 ---
 
-### 3.1 流式查询（QueryUnbufferedAsync）
+## 3. `QueryMultiple`: Multi-Result Sets
 
-千万级结果集场景，用 `QueryUnbufferedAsync` 以 `IAsyncEnumerable<TDto>` 逐元素流式枚举，避免一次性全量加载到内存：
+### Usage
 
-[!code-csharp[Dapper QueryUnbufferedAsync 流式枚举](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryUnbufferedAsync)]
+Executes multiple SQL statements in one round-trip and returns multiple result sets (implemented as generic `ValueTuple` overloads — *no* `GridReader`-style API):
 
-**实现原理**：
+[!code-csharp[Dapper `QueryMultiple`: Deconstructing Two Result Sets](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple)]
 
-- 内部用 Dapper `ExecuteReaderAsync` + `GetRowParser` 实现真正的流式读取，非全量缓存
-- `CancellationToken` 取消后不再 `yield` 后续元素，已 `yield` 的元素不受影响
+**Key points**:
 
-**与 ToChunkDto 的区别**：
+- `QueryMultiple<TDto1, TDto2>(sql, param)` returns `(List<TDto1>, List<TDto2>)`; three-result-set overloads use three generic type arguments.
+- Result sets map to DTO types in declaration order.
+- Ideal for fetching multiple related datasets in a single database connection (reducing round trips).
 
-| 方法 | 模式 | 适用场景 |
+### Example: Multi-Result Set Scenario
+
+[!code-csharp[Dapper `QueryMultiple`: Three-Result-Set Overload with Three Generic Types](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple3)]
+
+> Note: Each result set is mapped directly into its corresponding DTO list (*not* row-by-row via `GridReader`). For scalar aggregate results (e.g., counts), use separate dedicated queries.
+
+---
+
+### 3.1 Streaming Query (`QueryUnbufferedAsync`)
+
+For result sets in the tens of millions, use `QueryUnbufferedAsync` to enumerate elements lazily as `IAsyncEnumerable<TDto>`, avoiding full in-memory materialization:
+
+[!code-csharp[Dapper `QueryUnbufferedAsync`: Streaming Enumeration](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryUnbufferedAsync)]
+
+**Implementation details**:
+
+- Internally uses Dapper’s `ExecuteReaderAsync` + `GetRowParser` to achieve true streaming — *not* buffered caching.
+- When `CancellationToken` is canceled, no further elements are yielded; already-yielded elements remain unaffected.
+
+**Difference vs. `ToChunkDto`**:
+
+| Method | Pattern | Typical Use Case |
 |---|---|---|
-| `QueryUnbufferedAsync<TDto>` | `IAsyncEnumerable` 逐元素流式 | 超大数据集、流式处理管线 |
-| `ToChunkDto<TDto>(size, action)` | 分批回调（Action / Func） | 批量落库、分批发送 |
+| `QueryUnbufferedAsync<TDto>` | `IAsyncEnumerable<TDto>` — element-by-element streaming | Extremely large datasets, streaming pipelines |
+| `ToChunkDto<TDto>(size, action)` | Batch callback (`Action` / `Func`) | Bulk persistence, batched message sending |
 
-**要点**：
+**Key points**:
 
-- 返回的 `IAsyncEnumerable` 需在 `await foreach` 中消费；若用 `ToListAsync()` 收集会全量加载，失去流式意义
-- 流式读取期间连接保持打开，处理完成后及时释放
+- The returned `IAsyncEnumerable<TDto>` must be consumed via `await foreach`; calling `ToListAsync()` defeats streaming by forcing full materialization.
+- The database connection remains open during streaming — ensure timely disposal after processing completes.
 
 ---
 
-## 4. ToTreeList：树形投影
+## 4. `ToTreeList`: Hierarchical Projection
 
-### 用法
+### Usage
 
-将扁平的父子结构数据映射为树形 DTO 列表：
+Maps flat parent-child relational data into a hierarchical DTO list:
 
 ```csharp
 public class CategoryEntity
@@ -120,7 +116,7 @@ public class CategoryEntity
 }
 
 [MapFrom(typeof(CategoryEntity))]
-[MapTree("NodeId", nameof(CategoryEntity.ParentNodeId))]  // 位置参数形式（；键名须用实体主键 NodeId）
+[MapTree("NodeId", nameof(CategoryEntity.ParentNodeId))]  // Positional form (; key name must match entity primary key `NodeId`)
 public class CategoryDto
 {
     public int NodeId { get; set; }
@@ -131,27 +127,26 @@ public class CategoryDto
 
     public List<CategoryDto> Children { get; set; } = new();
 }
-
 ```
 
-[!code-csharp[Dapper 树形投影 ToTreeList（扁平查询建树）](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
+[!code-csharp[Dapper Hierarchical Projection: `ToTreeList` (build tree from flat query)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
 
-**要点**：
+**Key points**:
 
-- 实体需有 `ParentId` 字段
-- `[MapTree]` 标注树形映射的主键 / 父键 / 子集合属性名
-- **树契约硬约束**：DTO 必须有可写的自引用集合属性（默认名 `Children`，可用 `[MapTree]` 第三参数自定义），缺失或类型不符抛 `MapConfigurationException`（见下方"树契约"小节）
-- 返回 `List<TDto>`，根节点在顶层，`Children` 递归填充
-- 参数：`(sql, param)`
-- 自定义字段名：`[MapTree]` 默认用 `Id` / `ParentId` / `Children` 作为主键 / 父键 / 子集合属性名（`MapTreeAttribute` 构造器默认参数，与示例中的 `NodeId` 场景不同——**实体主键不是 `Id`/`ParentId` 时必须显式指定**，否则树构建按默认名找不到字段）；属性为只读，请用位置参数或构造器命名实参 `idProperty:` / `parentIdProperty:` / `childrenProperty:` 显式指定其他名称：
+- The source entity must expose a `ParentId`-like field (e.g., `ParentNodeId`).
+- `[MapTree]` annotates the DTO to declare the key, parent-key, and child-collection property names used for tree construction.
+- **Strict Tree Contract**: The DTO *must* declare a writable self-referencing collection property (default name: `Children`; customizable via third parameter of `[MapTree]`). Missing or mis-typed properties throw `MapConfigurationException` (see “Tree Contract” subsection below).
+- Returns `List<TDto>` with root nodes at top level and `Children` recursively populated.
+- Parameters: `(sql, param)`.
+- Custom field names: By default, `[MapTree]` assumes `Id` / `ParentId` / `Children` as key / parent-key / child-collection property names (`MapTreeAttribute` constructor defaults). This differs from the example where the entity primary key is `NodeId`. **If the entity key is not named `Id` or `ParentId`, explicit specification is mandatory**, otherwise tree building fails silently due to missing field resolution. Since these properties are read-only, use positional parameters or named constructor arguments `idProperty:` / `parentIdProperty:` / `childrenProperty:` to specify non-default names:
 
 ```csharp
-// 实体主键字段为 NodeId、父键字段为 ParentNodeId 时
-[MapTree("NodeId", "ParentNodeId")]  // 位置参数形式
+// When entity key is `NodeId` and parent key is `ParentNodeId`
+[MapTree("NodeId", "ParentNodeId")]  // Positional form
 public class CategoryDto { ... }
 
-// 子集合属性名不是默认 Children（如 SubCategories）时，用第三参数指定
-[MapTree("NodeId", "ParentNodeId", "SubCategories")]  // 位置参数形式
+// When child-collection property is named `SubCategories` (not default `Children`)
+[MapTree("NodeId", "ParentNodeId", "SubCategories")]  // Positional form
 public class CategoryDto
 {
     public int NodeId { get; set; }
@@ -160,32 +155,32 @@ public class CategoryDto
 }
 ```
 
-> ⚠️ `[MapTree]` 仅 Dapper `ToTreeList` 读取。FreeSql `ToTreeList` 基于原生树构建能力（不读 `[MapTree]`），见 [FreeSql（三）：高级终端方法](freesql-advanced.md)。
+> ⚠️ `[MapTree]` is honored *only* by Dapper’s `ToTreeList`. FreeSql’s `ToTreeList` relies on native tree-building capabilities and *ignores* `[MapTree]`; see [FreeSql (Part III): Advanced Terminal Methods](freesql-advanced.md).
 
-### 树契约（Children 硬约束）
+### Tree Contract (`Children` Hard Constraint)
 
-`ToTreeList` 构建树前对 DTO 逐项校验三判据，任一不满足抛 `MapConfigurationException`（消息报期望属性名 + `[MapTree(childrenProperty: "...")]` 引导）：
+Before building the tree, `ToTreeList` validates each DTO against three criteria. Failure of *any* criterion throws `MapConfigurationException` (error message specifies expected property name + guidance via `[MapTree(childrenProperty: "...")]`):
 
-1. **存在性**：DTO 有名为 `Children`（默认）或 `[MapTree]` 第三参数指定名的属性；
-2. **自引用集合**：该属性是泛型集合且元素类型为 DTO 自身（如 `List<CategoryDto> Children`）；
-3. **可写性**：该属性有 setter（树构建需向其挂载子节点）。
+1. **Existence**: DTO declares a property named `Children` (default) or the name specified by the third `[MapTree]` parameter.
+2. **Self-Referencing Collection**: That property is a generic collection whose element type matches the DTO itself (e.g., `List<CategoryDto> Children`).
+3. **Writeability**: That property has a setter (required to attach child nodes during tree construction).
 
 ```csharp
-// ❌ 缺少 Children 属性 → 抛异常（消息报期望名 "Children" + 自定义名引导 + 扁平场景提示）
+// ❌ Missing `Children` property → exception (message shows expected name "Children" + custom-name guidance + flat-scenario hint)
 public class CategoryDto
 {
     public int NodeId { get; set; }
     public int? ParentNodeId { get; set; }
 }
 
-// ❌ Children 类型不符（string 非自引用集合）→ 抛异常（消息区分"类型不符"失败因）
+// ❌ `Children` type mismatch (string is not a self-referencing collection) → exception (message distinguishes "type mismatch" cause)
 public class CategoryDto
 {
     public int NodeId { get; set; }
     public string Children { get; set; } = "";
 }
 
-// ✅ 可写自引用集合属性（默认名命中）
+// ✅ Writable self-referencing collection property (default name matches)
 public class CategoryDto
 {
     public int NodeId { get; set; }
@@ -194,55 +189,54 @@ public class CategoryDto
 }
 ```
 
-> **扁平场景**：只需扁平列表（无树形）时请用 `ToList` / `Query`，勿用 `ToTreeList`——树契约不满足时显式报错，不做静默降级。
->
-> **多自引用集合**：DTO 有多个自引用集合属性（如 `Children` + `SubItems`）时，按 `[MapTree]` 指定名精确命中（默认 `Children`），不再自动取第一个——消除多候选歧义。
+> **Flat scenario**: If you only need a flat list (no hierarchy), use `ToList` / `Query` — *do not* use `ToTreeList`. Violating the tree contract triggers an explicit exception; no silent fallback occurs.  
+> **Multiple self-referencing collections**: If the DTO declares multiple self-referencing collection properties (e.g., `Children` + `SubItems`), `[MapTree]`’s specified name (or default `Children`) is matched *exactly* — automatic selection of the first candidate is *disabled*, eliminating ambiguity.
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：ToDictionary 的 keySelector 使用 DTO 类型
+### Misuse 1: Using DTO Type in `ToDictionary`’s `keySelector`
 
 ```csharp
-// ❌ 误用：ToDictionary 的 keySelector 使用 DTO 类型而非 Entity 类型
+// ❌ Misuse: `keySelector` uses DTO type instead of Entity type
 connection.AsDto<UserEntity>()
     .ToDictionary<int, UserDto>("SELECT * FROM Users", null, (UserDto d) => d.Id);
-// ↑ keySelector 签名是 Func<UserEntity, TKey>，不是 Func<UserDto, TKey>
-// 编译错误
+// ↑ `keySelector` signature is `Func<UserEntity, TKey>`, *not* `Func<UserDto, TKey>`
+// Compile-time error
 
-// ✅ 正确：keySelector 使用实体类型
+// ✅ Correct: `keySelector` uses entity type
 connection.AsDto<UserEntity>()
     .ToDictionary<int, UserDto>("SELECT * FROM Users", null, (UserEntity e) => e.Id);
 ```
 
-### 误用 2：QueryMultiple 按 GridReader 方式使用
+### Misuse 2: Using `QueryMultiple` in `GridReader` Style
 
 ```csharp
-// ❌ 误用：实现无 GridReader 形式（无 multi.Read<T>() / using 释放语义）
+// ❌ Misuse: No `GridReader`-style API exists (no `multi.Read<T>()` or `using` disposal semantics)
 // var multi = connection.AsDto<UserEntity>().QueryMultiple("SELECT ...");
-// var users = multi.Read<UserDto>().ToList();   // 编译失败：不存在 Read<T>()
+// var users = multi.Read<UserDto>().ToList();   // Compile failure: `Read<T>()` does not exist
 
-// ✅ 正确：泛型 ValueTuple 重载直接解构
+// ✅ Correct: Direct deconstruction via generic `ValueTuple` overload
 var (users, orders) = connection.AsDto<UserEntity>()
     .QueryMultiple<UserDto, OrderDto>("SELECT * FROM Users; SELECT * FROM Orders", null);
 ```
 
-### 误用 3：ToTreeList 缺少 [MapTree] 标注
+### Misuse 3: Omitting `[MapTree]` on DTO for `ToTreeList`
 
 ```csharp
-// ❌ 误用：DTO 未标注 [MapTree]，ToTreeList 无法识别父 ID 字段
+// ❌ Misuse: DTO lacks `[MapTree]` annotation → `ToTreeList` cannot identify parent-ID field
 [MapFrom(typeof(CategoryEntity))]
 public class CategoryDto
 {
     public int NodeId { get; set; }
-    public int? ParentNodeId { get; set; }  // 无 [MapTree] → 树形构建失败
+    public int? ParentNodeId { get; set; }  // No `[MapTree]` → tree construction fails
     public List<CategoryDto> Children { get; set; } = new();
 }
 
-// ✅ 正确：标注 [MapTree] 指定父 ID 字段
+// ✅ Correct: Annotate with `[MapTree]` to specify parent-ID field
 [MapFrom(typeof(CategoryEntity))]
-[MapTree("NodeId", nameof(CategoryEntity.ParentNodeId))]  // 位置参数形式（；键名须用实体主键 NodeId）
+[MapTree("NodeId", nameof(CategoryEntity.ParentNodeId))]  // Positional form (; key name must match entity primary key `NodeId`)
 public class CategoryDto
 {
     public int NodeId { get; set; }
@@ -251,68 +245,71 @@ public class CategoryDto
 }
 ```
 
-### 误用 4：ToChunkDto 批次大小过小
+### Misuse 4: `ToChunkDto` Batch Size Too Small
 
 ```csharp
-// ❌ 误用：批次大小过小（如 1），导致大量数据库往返
+// ❌ Misuse: Batch size too small (e.g., 1), causing excessive database round-trips
 connection.AsDto<UserEntity>()
     .ToChunkDto<UserDto>("SELECT * FROM Users", null, 1, chunk =>
     {
-        all.AddRange(chunk);  // 每批 1 条 → 10000 条数据 = 10000 次 SQL 查询
+        all.AddRange(chunk);  // 1 item per batch → 10,000 items = 10,000 SQL queries
     });
 
-// ✅ 正确：批次大小合理（100-1000）
+// ✅ Correct: Reasonable batch size (100–1000)
 connection.AsDto<UserEntity>()
     .ToChunkDto<UserDto>("SELECT * FROM Users", null, 500, chunk =>
     {
-        all.AddRange(chunk);  // 每批 500 条 → 10000 条数据 = 20 次 SQL 查询
+        all.AddRange(chunk);  // 500 items per batch → 10,000 items = 20 SQL queries
     });
 ```
 
 ---
 
-## 小结
 
-| 能力 | API | 特性 |
+## Summary
+
+| Capability | API | Feature |
 |---|---|---|
-| 字典 | `.ToDictionary<TKey, TDto>(sql, param, keySelector)` | Key 作用于 Entity |
-| 分批读取 | `.ToChunkDto<TDto>(sql, param, size, action)` | SQL 分页逐批 |
-| 异步分批 | `.ToChunkDtoAsync<TDto>(sql, param, size, action)` | 异步变体 |
-| 多结果集 | `.QueryMultiple<TDto1, TDto2>(sql, param)` | 泛型 ValueTuple 解构多组数据 |
-| 树形投影 | `.ToTreeList<TDto>(sql, param)` | `[MapTree]` 标注父 ID |
+| Dictionary | `.ToDictionary<TKey, TDto>(sql, param, keySelector)` | Key selector operates on the Entity |
+| Chunked Reading | `.ToChunkDto<TDto>(sql, param, size, action)` | SQL pagination with batch-by-batch execution |
+| Asynchronous Chunking | `.ToChunkDtoAsync<TDto>(sql, param, size, action)` | Asynchronous variant |
+| Multiple Result Sets | `.QueryMultiple<TDto1, TDto2>(sql, param)` | Generic `ValueTuple` deconstruction for multiple result sets |
+| Hierarchical Projection | `.ToTreeList<TDto>(sql, param)` | Uses `[MapTree]` attribute to map parent ID |
 
-## Fluent DTO 支持现状
 
-本篇各终端（`ToTreeList`/`QueryMultiple`/`ToChunkDto`）对 Fluent DTO 的支持口径与 Dapper Query 篇一致（快照注册表命中选择映射器，内存映射全语义）。`ToTreeList` 树构建消费 `Tree()`/`Tree(id, parent, children)` 声明的快照承载（与 `[MapTree]` 特性同口径，opt-in）；`QueryMultiple` 非泛型推断读 `[MapFrom]`，Fluent DTO 使用显式泛型入口。
+## Current Support Status for Fluent DTOs
+
+The support for Fluent DTOs across all endpoints covered in this article (`ToTreeList`, `QueryMultiple`, `ToChunkDto`) aligns exactly with that described in the *Dapper Query* section (i.e., snapshot registry hit selects the appropriate mapper; in-memory mapping preserves full semantics). For `ToTreeList`, tree construction consumes snapshots declared via `Tree()` or `Tree(id, parent, children)` (matching the `[MapTree]` attribute behavior — opt-in only). For `QueryMultiple`, non-generic inference reads `[MapFrom]`; Fluent DTO usage requires explicit generic entry points.
 
 ---
 
+Runnable demo for this page (Scenario 502, in-memory SQLite database):
 
-本页可运行演示（场景 502，SQLite 内存库）：
+[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced)]
 
-[!code-csharp[高级终端群：分页/字典/分组/分批/树查询](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced)]
+[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToDictionary](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToDictionary)]
 
-[!code-csharp[高级终端群：分页/字典/分组/分批/树查询 · ToDictionary](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToDictionary)]
+[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToLookup](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToLookup)]
 
-[!code-csharp[高级终端群：分页/字典/分组/分批/树查询 · ToLookup](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToLookup)]
+[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToChunkDto](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDto)]
 
-[!code-csharp[高级终端群：分页/字典/分组/分批/树查询 · ToChunkDto](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDto)]
+[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToTreeList](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
 
-[!code-csharp[高级终端群：分页/字典/分组/分批/树查询 · ToTreeList](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
 
-## 配套示例
+## Companion Example
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 502
 ```
 
-代码见 `samples/NCMapper.Samples/05-Orm/DapperScenarios.cs`，涵盖 ToDictionary、ToChunkDto、QueryMultiple、ToTreeList 等子场景。
+Source code is located at `samples/NCMapper.Samples/05-Orm/DapperScenarios.cs`, covering sub-scenarios including `ToDictionary`, `ToChunkDto`, `QueryMultiple`, and `ToTreeList`.
 
 ---
 
-## 进一步阅读
 
-- [Dapper（一）：Query 系列](dapper-query.md) · [FreeSql（一）](freesql-single-table.md)
-- 技术文档：[EF Core 与 Dapper 扩展包](../../explanation/orm-efcore-dapper.md) §11.4
-- 扩展源码：`src/NCMapper.Dapper/NCMapperDapperExtensions.cs`
+## Further Reading
+
+- [Dapper (I): Query Series](dapper-query.md) · [FreeSql (I)](freesql-single-table.md)
+- Technical Documentation: [EF Core and Dapper Extension Packages](../../explanation/orm-efcore-dapper.md) §11.4
+- Extension Source Code: `src/NCMapper.Dapper/NCMapperDapperExtensions.cs`

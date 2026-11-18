@@ -1,114 +1,117 @@
-<!-- 来源：NCMapper 主技术文档 §18 限制与注意事项 -->
-## 18. 限制与注意事项
+<!-- Source: NCMapper Main Technical Documentation §18 Limitations and Considerations -->
 
-### 18.1 表达式树限制
+## 18. Limitations and Considerations
 
-- 不支持 `dynamic` 类型映射
-- 不支持 `ref struct` / `Span<T>`
-- 循环引用深度限制 64 层
+### 18.1 Expression Tree Limitations
 
-### 18.2 源生成器限制
+- `dynamic` type mapping is not supported.
+- `ref struct` / `Span<T>` is not supported.
+- Maximum cycle reference depth is limited to 64 levels.
 
-- 仅处理标注 `[MapFrom]` 的 class（不处理 struct/record struct）
-- 跨程序集映射需要目标程序集也引用 NCMapper.SourceGen
-- `[MapProperty].FromSource` 的跨类型字段必须在同一编译单元可见
+### 18.2 Source Generator Limitations
 
-### 18.3 Projection 限制
+- Only classes annotated with `[MapFrom]` are processed (structs and record structs are excluded).
+- Cross-assembly mapping requires the target assembly to also reference `NCMapper.SourceGen`.
+- Cross-type fields referenced via `[MapProperty].FromSource` must be visible within the same compilation unit.
 
-AsDto 投影由各 ORM 扩展包独立实现，限制因 ORM 翻译能力而异。以下按 ORM 分类说明。
+### 18.3 Projection Limitations
 
-#### 通用限制（三 ORM 共同）
+`AsDto` projection is implemented independently by each ORM extension package; limitations vary depending on the ORM’s translation capabilities. The following sections categorize limitations by ORM.
 
-| 限制                                                            | 行为            | 说明                                                                                                                                                                                                                                                                                         |
-| ------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `[Convert]` / `[Mask]` / Pipeline PostMap / `IsFromJson` | 自动降级          | `DegradationDetector` 检测到即走二步映射                                                                                                                                                                                                                                                            |
-| 集合类型 `T[]` / `HashSet<T>`                                     | 自动降级          | 仅 `List<T>` 和可赋值接口（`IEnumerable<T>`/`IList<T>`/`ICollection<T>`/`IReadOnlyList<T>`/`IReadOnlyCollection<T>`）可投影                                                                                                                                                                            |
-| record 嵌套 DTO（无无参 ctor）                                       | 自动降级          | record types lack parameterless ctor → ProjectionBuilder 无法生成 MemberInit                                                                                                                                                                                                                   |
-| 命名约定扁平化                                                       | 支持            | `AddressCity → src.Address.City` 自动拆解                                                                                                                                                                                                                                                      |
-| 点路径 `[MapProperty(typeof(T), "A.B")]`                         | **源生成器 / 运行时 / 投影 / Compose(SourceGen) 均支持**（四引擎对齐） | 四引擎一致：合法路径按段解析（段匹配 OrdinalIgnoreCase，中间节点须 class/interface 非值类型/string），中间节点 null → 不抛（运行时/生成器 default/null；投影 SQL 翻译下 NULL 列）；叶节点命中全局忽略清单 → 跳过（粒度=叶节点）。**失败均为显性可观测**：源生成器 NCMAP001（普通）/ NCMAP005（Compose 跨表）带失败段名与所在类型 Warning；运行时抛 MapConfigurationException（显性失败）；投影构建期跳过该属性 + Trace（分段失败/中断措辞）。`[Mask]` / `[Convert]` × 点路径：生成端/运行时不消费仅可观测（NCMAP030/警告），投影降级链二步映射输出明文（注：明文仅指 **`[Mask]` / `[Convert]` 特性形态**；Fluent 通道经注册表明细声明的脱敏在降级后内存映射已生效——注册表明细覆盖点路径与扁平化叶节点）。注意：命名约定扁平化（`AddressCity → src.Address.City`）是自动拆解**目标属性名**大写边界，与用户手写的 `.` 点路径写法无关 |
+#### Common Limitations (Shared Across All Three ORMs)
 
-#### FreeSql 特定
+| Limitation | Behavior | Description |
+|------------|----------|-------------|
+| `[Convert]` / `[Mask]` / Pipeline PostMap / `IsFromJson` | Automatic degradation | `DegradationDetector` triggers two-step mapping upon detection. |
+| Collection types: `T[]` / `HashSet<T>` | Automatic degradation | Only `List<T>` and assignable interfaces (`IEnumerable<T>` / `IList<T>` / `ICollection<T>` / `IReadOnlyList<T>` / `IReadOnlyCollection<T>`) are projectable. |
+| Record-nested DTOs (lacking parameterless constructor) | Automatic degradation | Record types lack a parameterless constructor → `ProjectionBuilder` cannot generate `MemberInit`. |
+| Naming-convention flattening | Supported | `AddressCity → src.Address.City`: automatically splits on uppercase boundaries in the **target property name**. |
+| Dot-path notation `[MapProperty(typeof(T), "A.B")]` | **Supported uniformly** across all four engines: source generator / runtime / projection / Compose(SourceGen) | All four engines parse valid paths segment-by-segment (segment matching uses `OrdinalIgnoreCase`; intermediate nodes must be reference types — i.e., classes, interfaces, or `string`, not value types). If an intermediate node is `null`, no exception is thrown: at runtime/generation, result defaults to `default`/`null`; in SQL projection, corresponding columns yield `NULL`. Leaf-node matches against global ignore lists are skipped (granularity = leaf node). **All failures are explicitly observable**: <br>• Source generator emits warning `NCMAP001` (ordinary) or `NCMAP005` (Compose cross-table), including failing segment name and declaring type.<br>• Runtime throws `MapConfigurationException` (explicit failure).<br>• Projection builder skips the property during construction and logs a trace (with segmented failure/interruption wording).<br><br>`[Mask]` / `[Convert]` × dot-path: ignored (but observable) at generation/runtime (`NCMAP030`/warning); projection degrades to two-step mapping producing *plaintext* output (**plaintext refers only to the `[Mask]` / `[Convert]` attribute form**; Fluent-channel obfuscation declared via registered mappings remains effective in degraded memory mapping — registered mappings override both dot-path and flattened leaf nodes). Note: naming-convention flattening (`AddressCity → src.Address.City`) automatically splits the **target property name**, independent of whether users manually write dot-path syntax. |
 
-| 限制              | 行为                                           |
-| --------------- | -------------------------------------------- |
-| 集合导航投影          | 不支持 SQL 翻译，恒触发降级                             |
-| 引用导航嵌套投影        | 支持 SQL 投影（IIF 剥保护改写）；**null 导航 → 空壳 DTO**，与 EF Core 的 null 传播语义不同，见下方详注 |
-| 嵌套投影深度          | 上限 3 层（超过降级）                                 |
-| GroupBy 后 AsDto | **编译错误**（`[Obsolete(error:true)]`）           |
-| ToChunk         | ToChunkDto 替代（分块返回已映射 DTO，无需降级）              |
-| ToTreeList      | 直接支持 `ToTreeList<TTarget>()` 树形 DTO 投影（无需降级） |
+#### FreeSql-Specific Limitations
 
-**引用导航嵌套投影的空壳语义（FreeSql 通道）**：共享内核嵌套投影以 `IIF(导航 == null, null, new 嵌套DTO)` 表达 null 传播，EF Core 翻译器支持该形态；FreeSql 翻译器不支持。NCMapper 对 FreeSql 通道在 SQL 投影前剥除该保护（`IIF` → 直接 `new 嵌套DTO`），保持 SQL 投影能力。行为差异：
+| Limitation | Behavior |
+|------------|----------|
+| Collection navigation projection | Not supported in SQL translation; always triggers degradation. |
+| Reference navigation nested projection | Supported in SQL projection (rewritten using `IIF` for null-safety); **null navigation yields an empty-shell DTO**, differing from EF Core’s null-propagation semantics — see detailed note below. |
+| Nested projection depth | Maximum 3 levels (exceeding this triggers degradation). |
+| `AsDto` after `GroupBy` | **Compilation error** (`[Obsolete(error:true)]`). |
+| `ToChunk` | Use `ToChunkDto` instead (returns pre-mapped DTO chunks without degradation). |
+| `ToTreeList` | Directly supports `ToTreeList<TTarget>()` for hierarchical DTO projection (no degradation required). |
 
-- **正常导航**：双端等值，无差异。
-- **null 导航**：EF Core 给 `null`（精确 null 传播）；FreeSql 给**空壳 DTO**（嵌套对象非 `null`，`int` 字段为 `0`、引用字段为 `null`）——依赖 `dto.Dept != null` 判断"是否存在关联"的代码在 FreeSql 通道需改判空壳（如 `dto.Dept.Id != 0`）。
-- **chunk 内存路径**（`ToChunkDto` / `ToChunkDtoAsync`）：不经剥保护，保持原版精确 `null` 语义（与 EF Core 一致）。
-- **SQL 投影异常兜底**：剥保护后仍翻译失败时自动降级内存映射，并输出含原始异常的 Trace（不裸炸、诊断不静默）。
-- **集合导航嵌套**：仍恒降级（既有保守策略不变）。
+**Null-shell semantics for reference navigation nested projection (FreeSql channel)**: Shared-core nested projection expresses null propagation as `IIF(navigation == null, null, new NestedDTO())`. EF Core’s translator supports this pattern; FreeSql’s does not. To preserve SQL projection capability, NCMapper strips the `IIF` guard *before* SQL translation in the FreeSql channel (`IIF` → direct `new NestedDTO()`). Behavioral differences:
 
-#### EF Core 特定
+- **Non-null navigation**: Identical behavior on both sides — no difference.
+- **Null navigation**: EF Core returns `null` (exact null propagation); FreeSql returns an **empty-shell DTO** (nested object is non-`null`, `int` fields default to `0`, reference fields default to `null`) — code relying on `dto.Dept != null` to detect association existence must adapt under FreeSql (e.g., check `dto.Dept.Id != 0`).
+- **Chunk-memory path** (`ToChunkDto` / `ToChunkDtoAsync`): Does *not* strip the `IIF` guard, preserving exact `null` semantics (identical to EF Core).
+- **SQL projection fallback**: If translation still fails after stripping the guard, automatic degradation to memory mapping occurs, accompanied by a trace containing the original exception (no unhandled crash; diagnostics remain visible).
+- **Collection navigation nesting**: Still always degrades (conservative policy unchanged).
 
-| 限制                       | 行为                                                                |
-| ------------------------ | ----------------------------------------------------------------- |
-| 集合导航投影                   | 支持（`Select+ToList` 子查询），但目标类型必须为 `List<T>` 或可赋值接口                 |
-| 嵌套投影深度                   | 上限 8 层                                                            |
-| GroupBy 后 AsDto          | **编译错误**（`[Obsolete(error:true)]`）                                |
-| `AsEnumerable().AsDto()` | **编译错误**（`[Obsolete(error:true)]`）                                |
-| AsNoTracking             | 默认启用，可通过 `NCMapperOptions.EFCoreProjectionAsNoTrackingDefault` 关闭 |
+#### EF Core-Specific Limitations
 
-#### Dapper 特定
+| Limitation | Behavior |
+|------------|----------|
+| Collection navigation projection | Supported (`Select+ToList` subquery), but target type must be `List<T>` or an assignable interface. |
+| Nested projection depth | Maximum 8 levels. |
+| `AsDto` after `GroupBy` | **Compilation error** (`[Obsolete(error:true)]`). |
+| `AsEnumerable().AsDto()` | **Compilation error** (`[Obsolete(error:true)]`). |
+| `AsNoTracking` | Enabled by default; can be disabled via `NCMapperOptions.EFCoreProjectionAsNoTrackingDefault`. |
 
-| 限制    | 行为                                          |
-| ----- | ------------------------------------------- |
-| 多结果集  | 不支持，用 `QueryMultiple` + `Mapper.MapList` 组合 |
-| 投影表达式 | 不适用（Dapper 走 TypeMap 列名映射，非表达式树）            |
+#### Dapper-Specific Limitations
 
-> **投影实现为内部 API**：各扩展包的 `ProjectionBuilder` 和 `DegradationDetector` 均为 `internal`，用户通过 `AsDto()` 终端操作间接使用。源生成器不再生成公共 Projection 扩展方法。
+| Limitation | Behavior |
+|------------|----------|
+| Multiple result sets | Not supported; use `QueryMultiple` + `Mapper.MapList` composition instead. |
+| Projection expressions | Not applicable (Dapper relies on column-name-based `TypeMap`, not expression trees). |
 
-#### Fluent 通道边界
+> **Projection implementation is internal API**: Each extension package’s `ProjectionBuilder` and `DegradationDetector` are `internal`. Users interact indirectly via terminal operations like `AsDto()`. The source generator no longer emits public projection extension methods.
 
-| 边界 | 说明 |
-|------|------|
-| Configure 方法体仅支持**纯链式静态调用** | 动态构造（if/for/赋值/局部变量等）报 `NCMAP_F08`；lambda 仅支持属性路径（`?.`/方法调用报 `NCMAP_F05`/`F07`；`Map` 源路径的常量整数索引段放行，变量/方法调用索引仍拒） |
-| FromSource 块内禁区 | 块内禁止 `ConvertBack`（F30）/`NoAutoInclude`（F31）/`AfterMapping`（F32）——合成面无反向写回/自动包含/钩子落点 |
-| NCMAP019 豁免 | Fluent 类型对被源生成器登记后，Dto 命名启发式提示对 Fluent DTO **自动豁免**（删除声明即恢复提示，增减可增量验证） |
-| ORM 投影/降级边界 | 逐声明分流：纯可翻译声明走投影、`Mask`/`Convert`/`FromJson`/`AfterMapping`/`FromSource` 强制降级——详见 [explanation ORM 降级机制](./orm-degradation.md) §2.3 与各 ORM how-to 的「Fluent DTO 支持现状」节 |
+#### Fluent Channel Boundaries
 
-### 18.4 AOT / NativeAOT 限制
+| Boundary | Description |
+|----------|-------------|
+| `Configure` method body supports **pure chained static calls only** | Dynamic constructs (e.g., `if`/`for`/assignments/local variables) trigger `NCMAP_F08`; lambdas support property paths only (`?.`/method calls trigger `NCMAP_F05`/`F07`; constant integer index segments in `Map` source paths are permitted; variable/method-call indices are rejected). |
+| `FromSource` block restricted zone | `ConvertBack` (F30), `NoAutoInclude` (F31), and `AfterMapping` (F32) are prohibited inside `FromSource` blocks — composite surfaces lack reverse-writeback, auto-inclusion, or hook landing points. |
+| `NCMAP019` exemption | Once a Fluent type is registered by the source generator, DTO naming heuristic hints are **automatically exempted** for Fluent DTOs. Removing the declaration restores hints; additions/removals support incremental validation. |
+| ORM projection/degradation boundary | Per-declaration routing: purely translatable declarations proceed to projection; declarations involving `Mask`/`Convert`/`FromJson`/`AfterMapping`/`FromSource` force degradation — see [ORM Degradation Mechanism Explanation](./orm-degradation.md) §2.3 and each ORM’s “Fluent DTO Support Status” section in their respective how-to guides. |
 
-- **源生成器路径**：AOT 友好，编译时生成全部代码
-- **Compose**：公共 API 标注 `[RequiresDynamicCode]` + `[RequiresUnreferencedCode]`（AOT 限制标注）。源生成器已注册 `RegisterGeneratedCompose` 委托时 AOT 可用；回退到运行时 `MakeGenericType` 路径时不可用
-- **Validate**：`Validate()` 无参版 AOT 可用（使用源生成器编译时验证结果；标注 `[Experimental("NCMapper001")]` 为 API 稳定性警告，非 AOT 限制）；`Validate(params Assembly[])` 标注 `[RequiresDynamicCode]` + `[RequiresUnreferencedCode]`，AOT 下不可用（反射扫描程序集）
-- **DeepCopy**：源生成器路径 AOT 友好，运行时表达式树路径标注 `[RequiresDynamicCode]` + `[RequiresUnreferencedCode]`
-- **ORM 扩展（FreeSql / EFCore）**：投影路径（`AsDto` → `ToList`/`ToChunkDto` 等）**无条件不可用**——`BuildProjection` 用 `MakeGenericMethod` 构建 SQL 投影表达式树，无源生成器替代（`RegisterGenerated*` 七种不含 Projection）；降级路径（内存 `MapList`/`Compose`）标 `[MapFrom]` 后条件可用，且依赖 ORM 运行时自身的 AOT 兼容性
-- **ORM 扩展（Dapper）**：映射部分标 `[MapFrom]` 走源生成器（AOT 安全）；`Query` 委托编译用 `Expression.Compile()`，AOT 下不可用
-- **通用降级路径**：`NeedsDegradation=true` 时 `Mapper.MapList/Compose`——标 `[MapFrom]` 走源生成器委托（AOT 安全）；未标则回退运行时编译（AOT 不可用）
-- 生产环境推荐全部 `[MapFrom]` 标注走源生成器路径
+### 18.4 AOT / NativeAOT Limitations
 
-**包级 trim 兼容声明**：NCMapper / EFCore / FreeSql / Dapper 四个库的项目文件均同时声明 `<IsAotCompatible>true</IsAotCompatible>` 与 `<IsTrimmable>true</IsTrimmable>`，提供无遮蔽标注的完整包级 trim 兼容声明——启用 trim 分析时不会因缺失标注而误报。
+- **Source generator path**: AOT-friendly — all code generated at compile time.
+- **Compose**: Public APIs annotated with `[RequiresDynamicCode]` + `[RequiresUnreferencedCode]` (AOT restriction annotations). AOT-compatible when `RegisterGeneratedCompose` delegate is registered by the source generator; falls back to runtime `MakeGenericType` path — which is *not* AOT-compatible.
+- **Validate**: Parameterless `Validate()` is AOT-compatible (uses compile-time validation results from source generator; annotated `[Experimental("NCMapper001")]` indicates API stability warning, *not* AOT restriction). `Validate(params Assembly[])` is annotated `[RequiresDynamicCode]` + `[RequiresUnreferencedCode]`, thus *not* AOT-compatible (relies on reflection-based assembly scanning).
+- **DeepCopy**: Source generator path is AOT-friendly; runtime expression-tree path is annotated `[RequiresDynamicCode]` + `[RequiresUnreferencedCode]`.
+- **ORM Extensions (FreeSql / EF Core)**: Projection path (`AsDto` → `ToList`/`ToChunkDto`, etc.) is **unconditionally unavailable under AOT** — `BuildProjection` uses `MakeGenericMethod` to construct SQL projection expression trees, with *no* source-generator alternative (`RegisterGenerated*` registrations cover seven scenarios, none involving Projection). Degraded path (in-memory `MapList`/`Compose`) is conditionally available *if* annotated with `[MapFrom]`, and further depends on the ORM’s own AOT compatibility at runtime.
+- **ORM Extension (Dapper)**: Mapping portion annotated with `[MapFrom]` uses source generator (AOT-safe); `Query` delegate compilation uses `Expression.Compile()`, which is *not* AOT-compatible.
+- **General degradation path**: When `NeedsDegradation=true`, `Mapper.MapList`/`Compose` — if annotated with `[MapFrom]`, delegates to source-generated code (AOT-safe); otherwise falls back to runtime compilation (AOT-incompatible).
+- Production environments are recommended to annotate *all* mappings with `[MapFrom]` and rely exclusively on the source generator path.
 
-**AOT 反射守护**：`tools/AotReflectionGuard` 在 CI build 阶段以 MetadataLoadContext + PEReader 双通道扫描三个 ORM 扩展包的公开方法体 IL，一旦发现「含反射调用但无 `RequiresDynamicCode`/`RequiresUnreferencedCode` 标注」即令 CI 失败，确保 AOT 反射约束（24 项）不静默断裂、持续受监控。
+**Package-level trim compatibility declaration**: The project files for `NCMapper`, `EFCore`, `FreeSql`, and `Dapper` libraries all declare both `<IsAotCompatible>true</IsAotCompatible>` and `<IsTrimmable>true</IsTrimmable>`, providing complete, unambiguous package-level trim compatibility declarations — enabling trim analysis without false positives due to missing annotations.
 
-### 18.5 性能建议
+**AOT Reflection Guard**: `tools/AotReflectionGuard` scans the public method bodies of all three ORM extension packages during CI builds, using dual channels (`MetadataLoadContext` + `PEReader`) to inspect IL. Any detected reflection call *without* corresponding `[RequiresDynamicCode]`/`[RequiresUnreferencedCode]` annotations causes CI to fail — ensuring AOT reflection constraints (24 items) never break silently and remain continuously monitored.
 
-- 生产环境使用源生成器路径（零首次延迟，~13-27ns，net10.0 Linux 口径）
-- 扩展方法 `MapToXxx()` 是最快路径（零委托，JIT 可内联，~13-27ns）
-- 避免在热路径上使用 Compose（反射开销）
-- 大批量映射使用 `MapList`（内联 for 循环，无逐元素委托）
-- 深拷贝优先使用源生成器路径（~179ns，net10.0 Linux 口径），标注 `[MapFrom]` 自动生成
-- `MetricsEnabled` 默认关闭以避免 Interlocked 开销
-- .NET 10 PGO 对运行时路径有免费提升（-6% ~ -47%），但 DeepCopy 存在 net10 回归风险
+### 18.5 Performance Recommendations
 
-### 18.6 Record 类型 + 循环引用图：源生成 DeepCopy 自动回退运行时路径
+- Use the source generator path in production (zero first-use latency, ~13–27 ns on .NET 10.0 Linux).
+- Extension methods `MapToXxx()` offer the fastest path (zero delegate overhead, JIT-inlinable, ~13–27 ns).
+- Avoid `Compose` on hot paths (reflection overhead).
+- For bulk mapping, prefer `MapList` (inlined `for` loop, no per-element delegate).
+- Prefer the source generator path for deep copying (~179 ns on .NET 10.0 Linux), auto-generated via `[MapFrom]`.
+- `MetricsEnabled` is disabled by default to avoid `Interlocked` overhead.
+- .NET 10 PGO provides free performance gains for runtime paths (−6% to −47%), though `DeepCopy` exhibits regression risk on .NET 10.
 
-- **结论（用户无需手工干预）**：源生成器在**编译期自动对 record（或任何无无参构造器的类型）的属性图进行三值分类**（Acyclic/Cyclic/Unknown）。一旦分类为 **Cyclic 或 Unknown**（含自引用 `A.Self = A`、双向引用 `A↔B`、树形带父指针、或含 object/接口/开放泛型/virtual 引用属性等静态不可解析边），生成的 DeepCopy 方法体会**自动改写为** `return Mapper.DeepCopyRuntimeOnly<T>(src, ctx);`，直接走运行时路径（基于 `ConditionalWeakTable` 的循环引用检测 + 完整检测），并同时发出 **NCMAP012** 警告。Acyclic record 仍走源生成器快路径（省略 `RegisterDeepCopyTarget` 登记）。因此用户照常调用 `Mapper.DeepCopy(recordObj)` 即可得到**正确结果**（不会栈溢出），无需任何额外操作，只是 Cyclic/Unknown 类型放弃源生成器的性能优势、回退到运行时路径开销。
-- **根因**：record 路径通过 `new T(arg1, arg2, ...)` 构造器调用创建 dst，dst 对象在构造器内部诞生，**无法在构造前预登记到循环引用检测表**；而无参构造路径会在 `var dst = new T()` 之后立即调用 `Mapper.RegisterDeepCopyTarget(src, dst)` 预登记 dst，使递归 `Mapper.DeepCopy(src.Prop)` 命中已登记 dst 并打破循环。由于构造器路径先天无法预登记，源生成器选择**编译期检测 + 整体回退**而非生成会无限递归的代码。
-- **检测策略**：`HasCircularReference` 以 DFS 遍历类型的公开实例属性图（自动剥离 `Nullable` 注解、提取集合元素类型，如 `List<Node> → Node`），判断能否从类型自身出发回到自身。
-- **影响范围**：仅影响源生成路径（Layer 1，`GeneratedDeepCopyCache<T>.Func`）；运行时 Provider 路径（Layer 2/3，基于 `ConditionalWeakTable`）对 record 循环引用图正常工作，回退后即走此路径。
-- **手工干预（仅边缘场景）**：通常无需手工处理。仅在以下情况可考虑显式操作：
-  - 循环引用在编译期不可见（如通过运行时动态装配形成的对象图），此时可直接调用 `DeepCopyProviderBase.Current.DeepCopy(source)` 强制走运行时路径；
-  - 希望某类型的所有 DeepCopy 一律走运行时 Provider，可通过 `Mapper.RegisterGeneratedDeepCopy<T>(null)` 注销源生成委托。
-- **典型场景**：record 自引用、record 双向导航属性、record 树形结构带父指针——这些均被编译期自动检测并回退，用户无感。
+### 18.6 Record Types + Cyclic Reference Graphs: Source-Generated DeepCopy Automatically Falls Back to Runtime Path
 
----
+- **Conclusion (No Manual Intervention Required)**: The source generator **automatically performs a three-valued classification (Acyclic/Cyclic/Unknown) on the property graph of `record` types (or any type lacking a parameterless constructor) at compile time**. If the classification yields **Cyclic or Unknown** (e.g., self-reference `A.Self = A`, bidirectional reference `A↔B`, tree structures with parent pointers, or properties typed as `object`, interfaces, open generics, or `virtual` members — i.e., edges that cannot be statically resolved), the generated `DeepCopy` method body is **automatically rewritten** to `return Mapper.DeepCopyRuntimeOnly<T>(src, ctx);`, thereby delegating directly to the runtime path (which uses `ConditionalWeakTable`-based cyclic reference detection and full validation). Simultaneously, warning **NCMAP012** is emitted. Acyclic `record` types still use the source-generator fast path (skipping `RegisterDeepCopyTarget` registration). Thus, users can simply call `Mapper.DeepCopy(recordObj)` and obtain **correct results** (no stack overflow), requiring no additional action — only Cyclic/Unknown types forfeit the performance benefits of source generation and fall back to the runtime path overhead.
 
+- **Root Cause**: The `record` path constructs the destination object via constructor invocation (`new T(arg1, arg2, ...)`), where the `dst` object is instantiated *inside* the constructor — **making it impossible to pre-register `dst` into the cyclic reference detection table before construction**. In contrast, the parameterless-constructor path executes `var dst = new T()` first, then immediately calls `Mapper.RegisterDeepCopyTarget(src, dst)` to pre-register `dst`, enabling recursive calls like `Mapper.DeepCopy(src.Prop)` to detect and break cycles upon hitting an already-registered `dst`. Because pre-registration is fundamentally impossible for constructor-based paths, the source generator opts for **compile-time detection + full fallback**, rather than generating code that would infinitely recurse.
+
+- **Detection Strategy**: `HasCircularReference` performs a DFS traversal over the public instance property graph of the type (automatically stripping `Nullable<T>` annotations and extracting element types from collections, e.g., `List<Node> → Node`) to determine whether a path exists from the type back to itself.
+
+- **Scope of Impact**: Affects only the source-generated path (Layer 1, `GeneratedDeepCopyCache<T>.Func`). The runtime provider path (Layers 2/3, based on `ConditionalWeakTable`) handles cyclic reference graphs in `record` types correctly; fallback redirects execution to this path.
+
+- **Manual Intervention (Edge Cases Only)**: Typically unnecessary. Explicit action may be considered only in the following scenarios:
+  - Cyclic references are invisible at compile time (e.g., object graphs assembled dynamically at runtime): call `DeepCopyProviderBase.Current.DeepCopy(source)` directly to force the runtime path.
+  - To route *all* `DeepCopy` operations for a given type exclusively through the runtime provider: unregister the source-generated delegate via `Mapper.RegisterGeneratedDeepCopy<T>(null)`.
+
+- **Typical Scenarios**: Self-referencing `record`s, `record` bidirectional navigation properties, and `record` tree structures with parent pointers — all are automatically detected at compile time and gracefully fall back; users remain unaware.

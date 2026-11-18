@@ -1,34 +1,27 @@
----
-wiki-id: tutorials/web-integration-tutorial
-涉及诊断码:
-库版本: v1.0.0+
-更新时间: 2026-09-29
----
+# Web Project Integration Tutorial: Integrating with ASP.NET Core
 
-# Web 项目集成演练：ASP.NET Core 接入
+## Overview
 
-## 概述
+This tutorial addresses integration from scratch: how to adopt NCMapper in an ASP.NET Core project — which NuGet package to install, how to register it, how to obtain mapping capabilities in controllers or services, and what common configurations are available. By following this guide step-by-step, your project will gain full support for *dependency injection*, *declarative mapping*, and *compile-time code generation*.
 
-本教程解决接入问题：一个 ASP.NET Core 项目要从零用上 NCMapper——装哪个包、怎么注册、控制器/服务里怎么拿到映射能力、常用配置有哪些。照着做完，项目就具备"依赖注入 + 声明式映射 + 编译期生成"的完整能力。
-
-示例与 `samples/NCMapper.Samples` 的 06 场景（603）语义一致，可运行验证；各节直接给出简明示意代码，文末附完整代码示意便于整体理解。注册与配置的完整说明见 [DI 集成与配置](../how-to/infrastructure/di.md)，本教程侧重从零接到能跑。
+The examples align semantically with scenario 06 (603) in `samples/NCMapper.Samples` and are executable for verification. Each section provides concise illustrative code snippets; a complete end-to-end example is included at the end for holistic understanding. For exhaustive details on registration and configuration, refer to [DI Integration and Configuration](../how-to/infrastructure/di.md); this tutorial focuses specifically on getting from zero to a working integration.
 
 ---
 
-## 1. 安装与注册
+## 1. Installation and Registration
 
-Web 项目安装核心包（`NCMapper`）与 DI 扩展（已包含在核心包内，无需单独引用）：
+Install the core package (`NCMapper`) into your web project. The DI extension is bundled within the core package — no separate reference is required:
 
 ```bash
 dotnet add package NCMapper
 ```
 
-在 `Program.cs` 里注册（三行接入）：
+Register NCMapper in `Program.cs` (three lines to integrate):
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddNCMapper();          // 默认配置注册
+builder.Services.AddNCMapper();          // Register with default configuration
 builder.Services.AddControllers();
 
 var app = builder.Build();
@@ -36,23 +29,23 @@ app.MapControllers();
 app.Run();
 ```
 
-`AddNCMapper` 有三种重载，按配置来源选：
+`AddNCMapper` offers three overloads — choose based on your preferred configuration source:
 
-| 重载 | 用途 |
-|------|------|
-| `AddNCMapper()` | 默认配置（验证开启、Trace 关闭、递归深度 64） |
-| `AddNCMapper(opts => ...)` | 代码里直接配置 |
-| `AddNCMapper(configuration.GetSection("NCMapper"))` | 从 appsettings.json 读配置 |
+| Overload | Purpose |
+|----------|---------|
+| `AddNCMapper()` | Default configuration (validation enabled, trace disabled, recursion depth limit = 64) |
+| `AddNCMapper(opts => ...)` | Configure directly in code |
+| `AddNCMapper(configuration.GetSection("NCMapper"))` | Load configuration from `appsettings.json` |
 
 ---
 
-## 2. 注入使用：控制器与服务里怎么映射
+## 2. Using Injection: Mapping in Controllers and Services
 
-注册后 `IMapper` 可以直接注入到控制器或服务（与演示场景 `DI_ResolveMapper` 同型）：
+After registration, `IMapper` can be injected directly into controllers or services (same pattern as demo scenario `DI_ResolveMapper`):
 
-[!code-csharp[通用宿主 DI：AddNCMapper 注册与 IMapper 解析](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
+[!code-csharp[Generic Host DI: AddNCMapper Registration and IMapper Resolution](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
 
-放到真实项目里的样子：
+In a real-world project, it looks like this:
 
 ```csharp
 [ApiController]
@@ -73,24 +66,24 @@ public class UsersController : ControllerBase
 }
 ```
 
-`IMapper` 接口暴露的就是 `Map` / `MapList` / `Map(src, target)` 就地更新这一组统一入口；声明式扩展方法（`src.MapToUserDto()`）不走注入，按 `using NCMapper.Generated` 直接调用，两者并存不冲突。
+The `IMapper` interface exposes only the unified entry points: `Map`, `MapList`, and `Map(src, target)` for in-place updates. Declarative extension methods (e.g., `src.MapToUserDto()`) do *not* rely on DI — they’re invoked directly after adding `using NCMapper.Generated`. Both approaches coexist without conflict.
 
 ---
 
-## 3. 声明映射：两通道随项目风格选
+## 3. Declaring Mappings: Choose Your Preferred Channel
 
-接入后要声明类型对，两条通道按团队习惯选（原理见 [双通道架构](../explanation/dual-channel.md)）：
+After integration, declare type mappings using one of two channels — select based on team preference (see [Dual-Channel Architecture](../explanation/dual-channel.md) for underlying principles):
 
-- **Attribute 通道**：`[MapFrom]` 标在 DTO 类上，同名属性自动匹配——改 DTO 就改映射，上手最快
-- **Fluent 通道**：`[MapperConfig]` 标在独立配置类，链式声明——映射关系复杂、DTO 要保持干净时用
+- **Attribute Channel**: Apply `[MapFrom]` to DTO classes; properties with matching names are automatically mapped — fastest onboarding, since modifying the DTO modifies the mapping.
+- **Fluent Channel**: Apply `[MapperConfig]` to a dedicated configuration class and define mappings via fluent syntax — ideal when mappings grow complex or when you want to keep DTOs clean and free of attributes.
 
-两通道编译期汇成同一份生成代码，混用不同类型对完全没问题；同一类型对不要两边都声明（编译期 `NCMAP_F11` 拦截）。
+Both channels converge into the same generated code at compile time. Mixing different channel types across distinct type pairs is fully supported. However, avoid declaring the *same* type pair in both channels — doing so triggers compile-time diagnostic `NCMAP_F11`.
 
 ---
 
-## 4. 常用配置项
+## 4. Common Configuration Options
 
-代码或 appsettings.json 两种写法等价：
+Configuration can be specified either in code or in `appsettings.json`; both are equivalent:
 
 ```json
 "NCMapper": {
@@ -101,64 +94,70 @@ public class UsersController : ControllerBase
 }
 ```
 
-| 配置项 | 默认 | 说明 |
-|--------|------|------|
-| `ValidationEnabled` | `true` | 启动时是否执行映射验证体检 |
-| `TraceEnabled` | `false` | 映射诊断日志开关（排降级问题时装） |
-| `MaxRecursionDepth` | `64` | 嵌套映射递归深度上限，超过视为循环引用 |
-| `DeepCopyStrategy` | `Fast` | 深拷贝实现（Fast / ExpressionTree / Json） |
+| Option | Default | Description |
+|--------|---------|-------------|
+| `ValidationEnabled` | `true` | Whether to run mapping validation during startup |
+| `TraceEnabled` | `false` | Enables diagnostic logging for mapping (useful when troubleshooting projection degradation) |
+| `MaxRecursionDepth` | `64` | Maximum allowed nesting depth for recursive mappings; exceeding this threshold triggers a circular-reference detection |
+| `DeepCopyStrategy` | `Fast` | Strategy used for deep copying (`Fast` / `ExpressionTree` / `Json`) |
 
-Web 项目建议保持验证开启（启动期暴露配置问题）；遇到投影降级排查时临时开 `TraceEnabled`。
-
----
-
-## 5. 项目里的分层建议
-
-映射代码放哪，一个可执行的约定：
-
-| 层 | 职责 | 映射用法 |
-|----|------|---------|
-| DTO 项目 | 定义 DTO + 映射声明（`[MapFrom]` 或 Fluent 配置类） | 只声明，不调用 |
-| 服务层 | 业务编排 | 在服务边界完成实体 ↔ DTO 转换 |
-| 控制器 | HTTP 协议处理 | **不写映射逻辑**，只收发 DTO |
-
-把映射压在服务边界的原因：映射声明集中可审计（`Mapper.Validate()` 一键体检全部类型对）、控制器保持薄、DTO 与实体的对应关系一处可查。
+For web projects, we recommend keeping validation enabled to surface misconfigurations early at startup. Temporarily enable `TraceEnabled` only when diagnosing projection-related issues.
 
 ---
 
-## 6. 上线前自检清单
+## 5. Recommended Layering Strategy
 
-| 检查 | 方法 |
-|------|------|
-| 所有声明类型对能生成、无冲突 | 编译零诊断 + `Mapper.Validate()` 无报告项 |
-| 注入可用 | 任一服务注入 `IMapper` 后跑一次真实映射 |
-| AOT/裁剪部署（如有） | 类型对全部走声明，参照 [AOT 部署](../how-to/aot/deployment.md) |
-| 投影场景（如有） | 开 `TraceEnabled` 看是否意外降级，参照 [ORM 降级机制](../explanation/orm-degradation.md) |
+Where should mapping logic reside? Here’s a practical, enforceable convention:
 
----
+| Layer | Responsibility | Mapping Usage |
+|-------|----------------|----------------|
+| DTO Project | Defines DTOs + mapping declarations (`[MapFrom]` or Fluent config classes) | Declarations only — no invocation |
+| Service Layer | Orchestrates business logic | Performs entity ↔ DTO conversion *at service boundaries* |
+| Controller | Handles HTTP protocol concerns | **No mapping logic** — only receives/sends DTOs |
 
-## 7. 常见问题
-
-**`AddNCMapper` 注册了什么？** `IMapper` 实例与相关配置。源生成器生成的映射代码是编译进程序集的静态方法（程序集加载时自动注册），不依赖 DI 注册——DI 只是给了 `IMapper` 一个统一的注入入口。
-
-**静态 `Mapper.Map` 与注入 `IMapper` 冲突吗？** 不冲突，底层共享同一份生成代码与缓存。静态入口写起来快，注入入口便于测试替换；同一项目混用没有问题。
-
-**配置写错会怎样？** `AddNCMapper(configuration...)` 读到缺失字段时用默认值；代码配置写错类型直接编译报错。启动后跑 `Mapper.ValidateOrThrow()` 可把配置问题在启动期强制暴露。
+Why centralize mapping at service boundaries?  
+- Mapping declarations become auditable in one place (`Mapper.Validate()` validates all declared type pairs in one call).  
+- Controllers remain thin and focused.  
+- Entity–DTO relationships are discoverable in a single location.
 
 ---
 
-## 8. 完整代码示意
+## 6. Pre-Deployment Self-Checklist
 
-从零接到能跑的完整代码（教学完整示意；`Find` 等数据访问方法按你的项目实际实现）：
+| Check | Method |
+|-------|--------|
+| All declared type pairs generate successfully, with no conflicts | Zero diagnostics at build time + `Mapper.Validate()` reports no issues |
+| DI injection works | Inject `IMapper` into any service and execute a real mapping |
+| AOT / trimming deployment (if applicable) | Ensure all type pairs use declarative syntax; see [AOT Deployment](../how-to/aot/deployment.md) |
+| Projection scenarios (if applicable) | Enable `TraceEnabled` to detect unexpected degradation; see [ORM Degradation Mechanism](../explanation/orm-degradation.md) |
+
+---
+
+## 7. Frequently Asked Questions
+
+**What does `AddNCMapper` actually register?**  
+It registers the `IMapper` instance and related configuration. The source generator emits static mapping methods compiled directly into your assembly (automatically registered upon assembly load), independent of DI. DI merely provides a standardized injection point for `IMapper`.
+
+**Do static `Mapper.Map` and injected `IMapper` conflict?**  
+No. They share the same generated code and internal caching. Static usage is convenient for quick calls; injected usage supports testability and mocking. Mixed usage in the same project is safe and encouraged.
+
+**What happens if configuration is invalid?**  
+When using `AddNCMapper(configuration...)`, missing fields fall back to defaults. Type mismatches in code-based configuration cause immediate compile-time errors. To surface configuration issues early, call `Mapper.ValidateOrThrow()` at startup.
+
+---
+
+## 8. Complete Working Example
+
+End-to-end minimal runnable code (pedagogical completeness; implement data access methods like `Find` per your actual project):
 
 ```csharp
-// ================= 1. Program.cs：注册 =================
+// ================= 1. Program.cs: Registration =================
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddNCMapper(opts =>
 {
-    opts.ValidationEnabled = true;     // 启动期暴露映射配置问题
-    opts.MaxRecursionDepth = 128;      // 深嵌套模型按需调大
+    opts.ValidationEnabled = true;     // Surface mapping misconfigurations at startup
+    opts.MaxRecursionDepth = 128;      // Increase for deeply nested models, if needed
 });
 builder.Services.AddControllers();
 
@@ -166,7 +165,7 @@ var app = builder.Build();
 app.MapControllers();
 app.Run();
 
-// ================= 2. Models/UserDto.cs：声明映射 =================
+// ================= 2. Models/UserDto.cs: Declare Mapping =================
 using NCMapper.Attributes;
 
 [MapFrom(typeof(UserEntity))]
@@ -178,7 +177,7 @@ public class UserDto
     public string Email { get; set; } = "";
 }
 
-// ================= 3. Services/UserService.cs：服务边界完成映射 =================
+// ================= 3. Services/UserService.cs: Perform Mapping at Service Boundary =================
 using NCMapper;
 
 public class UserService
@@ -189,15 +188,15 @@ public class UserService
 
     public UserEntity? Find(int id)
     {
-        // 数据访问按你的项目实际实现（EF Core / Dapper / 仓储……）
+        // Implement data access per your stack (EF Core / Dapper / Repository, etc.)
         throw new NotImplementedException();
     }
 
     public UserDto ToView(UserEntity entity)
-        => _mapper.Map<UserEntity, UserDto>(entity)!;   // 映射压在服务边界
+        => _mapper.Map<UserEntity, UserDto>(entity)!;   // Mapping centralized at service boundary
 }
 
-// ================= 4. Controllers/UsersController.cs：控制器保持薄 =================
+// ================= 4. Controllers/UsersController.cs: Keep Controllers Thin =================
 using Microsoft.AspNetCore.Mvc;
 
 [ApiController]
@@ -213,18 +212,18 @@ public class UsersController : ControllerBase
     {
         var entity = _service.Find(id);
         if (entity is null) return NotFound();
-        return Ok(_service.ToView(entity));   // 只收发 DTO，不写映射逻辑
+        return Ok(_service.ToView(entity));   // Controllers only receive/send DTOs — no mapping logic
     }
 }
 ```
 
-读这份代码的顺序：注册（三行接入）→ 声明（一个 `[MapFrom]` 全配双向）→ 服务（映射压在边界）→ 控制器（只收发 DTO）。
+Read this code top-down: registration (3-line setup) → declaration (one `[MapFrom]` enables bidirectional mapping) → service layer (mapping enforced at boundary) → controller (DTO-only interface).
 
 ---
 
-## 相关文档
+## Related Documentation
 
-- [DI 集成与配置](../how-to/infrastructure/di.md)：注册与配置的完整参考
-- [映射验证](../how-to/infrastructure/validation.md)：`Mapper.Validate()` 体检报告解读
-- [双通道架构](../explanation/dual-channel.md)：两条声明通道的选型依据
-- [日常双向映射演练](mapping-tutorial.md)：接入后的第一个映射怎么写
+- [DI Integration and Configuration](../how-to/infrastructure/di.md): Full reference for registration and configuration  
+- [Mapping Validation](../how-to/infrastructure/validation.md): Interpreting `Mapper.Validate()` health reports  
+- [Dual-Channel Architecture](../explanation/dual-channel.md): Rationale behind choosing between attribute and fluent declaration  
+- [Daily Bidirectional Mapping Tutorial](mapping-tutorial.md): How to write your first mapping after integration

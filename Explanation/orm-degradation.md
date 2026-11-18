@@ -1,236 +1,229 @@
----
-wiki-id: explanation/orm-degradation
-涉及诊断码:
-库版本: v1.0.0+
-更新时间: 2026-08-19
----
+# ORM Degradation Mechanism
 
-# ORM 降级机制
+## Overview
 
-## 概述
+ORM projection (`AsDto`) translates mapping configurations into SQL, but SQL has inherent expressive limitations. When a mapping configuration exceeds what can be translated into SQL, NCMapper automatically degrades to a two-step execution path: “SQL query for entities + in-memory mapping.” This article explains why degradation exists, which conditions trigger it, what happens after degradation occurs, and how to avoid unnecessary degradation.
 
-ORM 投影（`AsDto`）能把映射翻译成 SQL，但 SQL 有表达能力边界。当映射配置超出翻译范围时，NCMapper 自动降级为"SQL 查实体 + 内存映射"二步执行。本篇文章解释为什么存在降级、哪些条件触发降级、降级后发生了什么、以及如何避免不必要的降级。
-
-自动降级机制的实现细节见 [explanation ORM Projection](./orm-projection-design.md)，本篇聚焦设计动机与决策。
+For implementation details of the automatic degradation mechanism, see [explanation ORM Projection](./orm-projection-design.md). This article focuses on design motivations and decisions.
 
 ---
 
-## 1. 为什么需要降级
+## 1. Why Degradation Is Needed
 
-### 1.1 SQL 的表达能力边界
+### 1.1 SQL’s Expressive Boundaries
 
-`AsDto()` 的目标是生成一条可执行的 SQL 投影表达式。SQL 能翻译的是"列到属性的简单映射"：同名属性、`[MapProperty]` 异名声明、隐式数值转换、嵌套导航的 `JOIN`。
+The goal of `AsDto()` is to generate an executable SQL projection expression. SQL can express only *simple column-to-property mappings*: same-name properties, `[MapProperty]`-declared name mismatches, implicit numeric conversions, and `JOIN`s for nested navigations.
 
-超出这个范围的能力，SQL 没有对应语法：
+Capabilities beyond this scope have no direct SQL equivalent:
 
-| 能力 | SQL 能否表达 | 原因 |
-|------|-------------|------|
-| 同名属性复制 | 能 | `SELECT col AS prop` |
-| `[MapProperty]` 异名映射 | 能 | 列别名 |
-| 嵌套导航（`Address.City`） | 能 | `JOIN` + 列 |
-| `[Convert]` 自定义转换 | 不能 | 转换器是 .NET 代码，SQL 无法调用 |
-| `[Mask]` 脱敏 | 不能 | 脱敏算法是 .NET 代码 |
-| record 类型（无无参构造器） | 不能 | 投影表达式无法构建 `MemberInit` |
-| Pipeline PostMap 后处理 | 不能 | 回调是运行时行为 |
+| Capability | Expressible in SQL? | Reason |
+|------------|---------------------|--------|
+| Same-name property copy | Yes | `SELECT col AS prop` |
+| `[MapProperty]` name-mismatch mapping | Yes | Column aliasing |
+| Nested navigation (e.g., `Address.City`) | Yes | `JOIN` + column selection |
+| `[Convert]` custom conversion | No | Converter is .NET code; cannot be invoked from SQL |
+| `[Mask]` data masking | No | Masking logic is .NET code |
+| `record` types (no parameterless constructor) | No | Projection expression cannot construct `MemberInit` |
+| Pipeline `PostMap` post-processing | No | Callbacks are runtime behaviors |
 
-### 1.2 降级是设计取舍，不是缺陷
+### 1.2 Degradation Is a Design Trade-off, Not a Defect
 
-NCMapper 的选择是：**能投影就投影，不能投影就降级，保证所有特性全量生效**。如果遇到不可翻译特性直接报错，`[Convert]`、`[Mask]` 在投影场景就不可用，违背"一套配置处处生效"的设计。降级用多一次查询换取了特性完整性与调用方零感知。
+NCMapper’s design choice is: **project when possible; degrade gracefully when not — guaranteeing full feature availability**. If NCMapper were to throw errors upon encountering non-translatable features, attributes like `[Convert]` or `[Mask]` would become unavailable in projection contexts — violating the core principle of “one configuration, works everywhere.” Degradation trades one extra round-trip for complete feature fidelity and zero awareness by callers.
 
 ---
 
-## 2. 降级触发条件
+## 2. Degradation Trigger Conditions
 
-降级检测器（`DegradationDetectorBase`）按固定顺序扫描源/目标类型，命中任一条件即降级：
+The degradation detector (`DegradationDetectorBase`) scans source/target types in a fixed order; any matched condition triggers degradation:
 
-| 检测项 | 说明 | 级别 |
-|--------|------|------|
-| 顶层 DTO 无无参构造器 | record 等类型无法构建投影表达式 | 顶层 |
-| 类级/属性级特性 `RequiresDowngrade` | `[Convert]`、`[Mask]`、`[MapProperty(IsFromJson=true)]` | 类级/属性级 |
-| 未知 NCMapper 特性 | 未声明投影策略的特性，安全兜底降级 | 类级/属性级 |
-| 全局忽略清单命中 | DTO 属性命中忽略清单（`OverrideIgnore=true` 豁免） | 顶层 |
-| 集合类型不可投影 | `T[]` / `HashSet<T>` 等 | EFCore 特有 |
-| 集合导航 / 嵌套跨表 | FreeSql 翻译能力限制（保守策略） | FreeSql 特有 |
-| 嵌套 DTO 无无参构造器 | 嵌套层同样要求可构建 | 嵌套 |
-| Pipeline PostMap 注册 | `HasPostMapFor` 为 true | 顶层/嵌套 |
-| 嵌套深度超限 | EFCore=8 / FreeSql=3 | 嵌套 |
+| Check | Description | Scope |
+|-------|-------------|--------|
+| Parameterless constructor missing on top-level DTO | Types like `record` cannot support projection expression construction | Top-level |
+| Class-/property-level attribute with `RequiresDowngrade` | e.g., `[Convert]`, `[Mask]`, `[MapProperty(IsFromJson = true)]` | Class-/property-level |
+| Unknown NCMapper attribute | Attributes without declared projection strategy fall back safely to degradation | Class-/property-level |
+| Match against global ignore list | DTO property matches ignore list (bypassed if `OverrideIgnore = true`) | Top-level |
+| Non-projectable collection type | e.g., `T[]`, `HashSet<T>` | EFCore-specific |
+| Collection navigation / cross-table nested access | FreeSql translation limitation (conservative policy) | FreeSql-specific |
+| Parameterless constructor missing on nested DTO | Nested levels impose same constructibility requirement | Nested |
+| Pipeline `PostMap` registered | `HasPostMapFor` returns `true` | Top-level/nested |
+| Nesting depth exceeded | EFCore = 8, FreeSql = 3 | Nested |
 
-两个 ORM 扩展包的降级策略差异：
+Degradation strategy differences across ORM extension packages:
 
-| 维度 | EFCore | FreeSql |
-|------|--------|---------|
-| 嵌套深度上限 | 8 | 3 |
-| 集合投影 | 支持可投影集合 | 集合元素即降级 |
-| 特有检查 | 不可投影集合 | 全局忽略 / 集合导航 / 嵌套跨表 |
+| Dimension | EFCore | FreeSql |
+|-----------|--------|---------|
+| Max nesting depth | 8 | 3 |
+| Collection projection | Supports projectable collections | Any collection element triggers degradation |
+| ORM-specific checks | Non-projectable collections | Global ignore list / collection navigation / cross-table nested access |
 
-差异来自两个 ORM 的 SQL 翻译能力不同，FreeSql 保守（深度 3）、EFCore 激进（深度 8）。Dapper 无降级检测器，始终走内存映射全管道。
+These differences stem from varying SQL translation capabilities: FreeSql adopts a conservative limit (depth 3), while EFCore is more aggressive (depth 8). Dapper has no degradation detector and always uses full in-memory mapping (user fully controls `SELECT`; no SQL-side projection capability).
 
-### 2.1 检测顺序与缓存
+### 2.1 Detection Order and Caching
 
-降级检测器按固定顺序执行判定（`DegradationDetectorBase.Evaluate`）：
+The degradation detector executes checks in fixed order (`DegradationDetectorBase.Evaluate`):
 
 ```text
-顶层无参构造器 → 类级特性 → 属性级特性 → ORM 特有检查 → 嵌套递归 → PostMap
+Top-level parameterless constructor → Class-level attributes → Property-level attributes → ORM-specific checks → Nested recursion → PostMap
 ```
 
-判定结果按 (源类型, 目标类型, Pipeline 版本号) 缓存，Pipeline 注册新回调后缓存自动失效。缓存避免每次查询重复反射扫描，代价是配置变更后需要缓存失效才能反映（Pipeline 版本号机制保证）。
+Results are cached using the tuple `(source type, target type, pipeline version number)`. Pipeline registration of new callbacks invalidates the cache automatically. Caching avoids repeated reflection-based scanning per query; however, configuration changes require cache invalidation to take effect (ensured via pipeline version number).
 
-> **快照优先语义（终态架构）**：检测器取数统一经 `RuntimeSnapshotStore.TryGetMappingDetail`——注册对（编译期发射或运行时注册）按声明明细分类判定（零特性反射扫描）；未注册对回退既有特性扫描路径。判定缓存另受注册表 `ContentVersion` 门控：注册/合并/清理任一内容变更即失效重算，声明变更即时生效。
+> **Snapshot-First Semantics (Final-State Architecture)**: All detection reads go through `RuntimeSnapshotStore.TryGetMappingDetail` — registered pairs (compile-time emission or runtime registration) are classified precisely by declaration detail (zero reflection over attributes); unregistered pairs fall back to legacy attribute-scanning path. Cache invalidation is further gated by registry `ContentVersion`: any change — registration, merge, or cleanup — triggers recalculation, ensuring immediate effect of declaration updates.
 
-### 2.2 外部特性不触发降级
+### 2.2 External Attributes Do Not Trigger Degradation
 
-只有 NCMapper 命名空间的特性参与判定。外部特性（如 `DataAnnotations` 的 `[Required]`）不触发降级，安全网仅限 NCMapper 命名空间，避免把用户自己的元数据特性误判为不可翻译。
+Only attributes in the `NCMapper` namespace participate in degradation evaluation. External attributes (e.g., `[Required]` from `DataAnnotations`) do *not* trigger degradation. The safety net is strictly limited to the `NCMapper` namespace to prevent misinterpreting user-defined metadata as non-translatable.
 
-### 2.3 Fluent 通道的声明级分流
+### 2.3 Declaration-Level Branching in Fluent Channel
 
-**Fluent 通道**（`[MapperConfig]` 链式声明）的 DTO 同样进入降级判定，且细化为**逐声明分流**（`DegradationDetectorBase` 经 `RuntimeSnapshotStore.TryGetMappingDetail` 按 (源, 目标) 精确对读取声明明细，三态分流）：
+**Fluent channel** DTOs (declared via `[MapperConfig]`-based fluent API) also undergo degradation detection — refined into **per-declaration branching**, where `DegradationDetectorBase` retrieves precise declaration details via `RuntimeSnapshotStore.TryGetMappingDetail` (keyed by `(source, target)`), enabling three-way classification:
 
-| 判定 | 行为 |
-|------|------|
-| 三态① 明细命中（Properties 或 ComposeMappings 非空） | Fluent DTO 进入声明级分类（`ClassifyUntranslatableDeclaration` 对齐表）；特性通道条目（`Channel=MapFrom`）同门面统一消费、通道隔离由判定序承载 |
-| 三态② 条目命中明细不可达（off 态身份键） | 保守强制降级（reason 逐字："off 态身份键/明细不可达"——不放宽） |
-| 三态③ miss（未注册对） | 落特性扫描路径兜底（纯运行时模式现状语义） |
-| 纯可翻译声明（`Map`/`Ignore` 等价） | **恢复投影**——异名（`SourceName`）、嵌套点路径（`SourcePathNames`）、`Ignore` 方向差集由投影绑定按声明明细消费 |
-| 多源 `FromSource` 合成（ComposeMappings） | **明细可译性判定**：可译（纯字段/路径/索引）走投影；不可译（cm 级 Mask/Convert/Format/FromJson/When 或对级 AfterMapping/BeforeMapping/SubclassDispatch）维持降级（reason 细化类别）；"声明有产出无"保守降级 |
-| 嵌套 Fluent 子 DTO 含不可翻译声明 | 嵌套层同样触发降级（嵌套链声明明细统一消费） |
-| 快照开关 off（`NCMapperEmitRuntimeSnapshot=off`） | 保守降级，不放宽判定 |
+| Outcome | Behavior |
+|---------|----------|
+| **State ①**: Declaration detail hit (`Properties` or `ComposeMappings` non-empty) | Fluent DTO enters declaration-level classification (`ClassifyUntranslatableDeclaration`, aligned with table); attribute-channel entries (`Channel = MapFrom`) share unified consumption and isolation via detection sequence ordering |
+| **State ②**: Entry hits unreachable detail (off-state identity key) | Conservative forced degradation (reason literal: `"off-state identity key / detail unreachable"` — no relaxation) |
+| **State ③**: Miss (unregistered pair) | Falls back to legacy attribute-scanning path (pure runtime-mode semantics) |
+| Purely translatable declaration (`Map`/`Ignore` equivalent) | **Projection restored** — name mismatches (`SourceName`), nested dot-path (`SourcePathNames`), and `Ignore` direction set differences are consumed by projection binding per declaration detail |
+| Multi-source `FromSource` composition (`ComposeMappings`) | **Detail-level translatability check**: Translatable (plain fields/paths/indexes) → projection; non-translatable (cm-level `Mask`/`Convert`/`Format`/`FromJson`/`When`, or pair-level `AfterMapping`/`BeforeMapping`/`SubclassDispatch`) → degradation (reason includes category); `"declaration yields no output"` → conservative degradation |
+| Nested Fluent sub-DTO contains non-translatable declaration | Nested level triggers degradation (nested declaration details consumed uniformly) |
+| Snapshot switch off (`NCMapperEmitRuntimeSnapshot=off`) | Conservative degradation, no relaxation |
 
-**双通道等价口径（门禁保障）**：特性侧由 `IProjectionPolicy.RequiresDowngrade` 自声明降级条件；Fluent 侧由注册表承载字段等价判定——两条通道的降级承载经机械面门禁逐行对应（`IProjectionPolicy` 实现与承载路径反射可达断言），防止通道间判定漂移。
+**Dual-Channel Equivalence Gatekeeping**: Attribute side declares downgrade conditions via `IProjectionPolicy.RequiresDowngrade`; Fluent side relies on registry-backed field-equivalence checks — both channels’ downgrade logic is mechanically aligned line-by-line (via assertions on `IProjectionPolicy` implementation reachability and reflection paths), preventing drift between channels.
 
 ---
 
-## 3. 降级后发生了什么
+## 3. What Happens After Degradation
 
-降级不是"失败"，是一段完整可观测的执行路径：
+Degradation is *not* failure — it is a fully observable, end-to-end execution path:
 
-### 3.1 执行流程
+### 3.1 Execution Flow
 
 ```text
-正常路径：SQL 侧投影（一条 SQL 直出 DTO）
-降级路径：SQL 查实体 → 自动 Include 导航（FreeSql/EFCore）→ Mapper.MapList 内存映射
+Normal path: SQL-side projection (single SQL → DTO)
+Degraded path: SQL query for entities → auto `Include` navigations (FreeSql/EFCore) → `Mapper.MapList` in-memory mapping
 ```
 
-降级路径的关键行为：
+Key behaviors of the degraded path:
 
-- **结果一致**：内存映射执行全部特性（`[Convert]`、`[Mask]`、PostMap 全量生效），与 `Mapper.MapList` 结果相同
-- **自动 Include**：降级路径自动分析 DTO 的跨表字段依赖并追加导航 `Include`，避免 N+1 查询（[orm-projection-design 自动 Include](./orm-projection-design.md#自动-include-机制)）
-- **多一次查询**：代价是 SQL 查实体 + 内存映射两步，数据量大时可观测
+- **Result consistency**: In-memory mapping applies *all* features (`[Convert]`, `[Mask]`, `PostMap`) fully — identical to `Mapper.MapList` output.
+- **Auto `Include`**: The degraded path automatically analyzes cross-table field dependencies in the DTO and appends required navigation `Include`s — eliminating N+1 queries ([see orm-projection-design Auto-Include Mechanism](./orm-projection-design.md#automatic-include-mechanism)).
+- **One extra query**: Cost is two steps — SQL entity fetch + in-memory mapping — observable under high-volume scenarios.
 
-### 3.2 可观测性
+### 3.2 Observability
 
-降级通过 `MapTracer` 输出诊断，开启方式：
+Degradation emits diagnostics via `MapTracer`. Enable globally:
 
 ```csharp
 MapTracer.GloballyEnabled = true;
 ```
 
-输出带终端方法名前缀的降级行（如 `[FreeSql AsDto] ToList 降级: <原因>`），原因包含命中的检测项。排查"为什么降级了"时，打开 Trace 即可看到具体原因。
+Output includes terminal method name prefix (e.g., `[FreeSql AsDto] ToList degraded: <reason>`), with reason specifying the triggering check. To diagnose *why* degradation occurred, simply enable tracing.
 
-示例输出：
+Example output:
 
 ```text
-[FreeSql AsDto] ToList 降级: 属性 CustomerName 标注了 ConvertAttribute（需要降级）
-[EFCore AsDto] ToPagedList 降级: 已为 (OrderEntity → OrderDetailDto) 注册了 Pipeline.PostMap
+[FreeSql AsDto] ToList degraded: Property CustomerName annotated with ConvertAttribute (requires degradation)
+[EFCore AsDto] ToPagedList degraded: Pipeline.PostMap registered for (OrderEntity → OrderDetailDto)
 ```
 
-### 3.3 降级与报错的取舍
+### 3.3 Degradation vs. Error — The Design Trade-off
 
-降级路径不是失败路径，是与正常路径对等的一等公民。设计上的取舍：
+The degraded path is *not* a failure path — it is a first-class citizen equal in status to the normal path. The design trade-off:
 
-| 方案 | 行为 | 取舍 |
-|------|------|------|
-| 报错（当前未采用） | 遇到不可翻译特性抛异常 | 特性在投影场景不可用，违背"一套配置处处生效" |
-| 降级（当前采用） | 自动二步映射，特性全量生效 | 多一次查询，换取特性完整性与调用方零感知 |
+| Approach | Behavior | Trade-off |
+|----------|----------|-----------|
+| Error (not adopted) | Throw exception on non-translatable features | Features unavailable in projection context — violates “one config, works everywhere” |
+| Degradation (adopted) | Automatic two-step mapping, full feature coverage | One extra query traded for full feature integrity and zero caller awareness |
 
-取舍依据：投影的用户价值是"一条 SQL + 全特性"，降级牺牲一次查询换取后者；对查询量可控的场景是合理的。批量极大且可接受牺牲特性时，可考虑拆投影 DTO（见第 4 节）。
+Rationale: Projection’s user value is “one SQL + full features”; degradation sacrifices one query to preserve the latter. This is reasonable for scenarios with controllable query volume. For extremely large batches where feature sacrifice is acceptable, consider splitting projection DTOs (see §4).
 
 ---
 
-## 4. 避免不必要的降级
+## 4. Avoiding Unnecessary Degradation
 
-降级不是错误，但"不必要的降级"值得消除（多一次查询）。按成本排序的建议：
+Degradation is not an error — but *unnecessary* degradation (incurring an extra query) should be eliminated. Recommendations ordered by cost:
 
-| 触发项 | 是否可避免 | 建议 |
-|--------|-----------|------|
-| `[Convert]` / `[Mask]` 在投影 DTO 上 | 视业务 | 投影 DTO 尽量保持纯属性；转换逻辑后移到页面层 |
-| record DTO | 可避免 | 投影场景用普通类 DTO（无参构造器） |
-| 嵌套深度超限 | 可避免 | 拆分嵌套 DTO，或接受降级 |
-| PostMap 注册 | 视业务 | 明确该类型对需要后处理时，接受降级 |
-| 未知特性误标 | 可避免 | 移除无关 NCMapper 特性标注 |
+| Trigger | Avoidable? | Recommendation |
+|---------|------------|----------------|
+| `[Convert]` / `[Mask]` on projection DTO | Business-dependent | Keep projection DTOs pure (properties only); move transformation logic to presentation layer |
+| `record` DTO | Yes | Use plain class DTOs (with parameterless constructors) in projection contexts |
+| Nesting depth exceeded | Yes | Split nested DTOs, or accept degradation |
+| `PostMap` registered | Business-dependent | Accept degradation when post-processing is explicitly required for that type |
+| Misapplied unknown NCMapper attributes | Yes | Remove irrelevant NCMapper attributes |
 
-判断是否值得优化：降级路径只多一次查询，对常规列表页影响有限；批量大、频率高的查询才需要优先走正常路径。
+Assess optimization need: Degradation adds only one query — impact on typical list pages is minimal; prioritize normal path only for high-volume, high-frequency queries.
 
-### 4.1 判断流程
+### 4.1 Decision Flow
 
 ```mermaid
 flowchart TD
-    A[投影查询性能不达标] --> B{Trace 显示降级?}
-    B -- 否 --> C[查 SQL/索引等常规优化]
-    B -- 是 --> D{触发项可避免?}
-    D -- 是 --> E[拆投影 DTO / 换普通类<br/>移除不可翻译特性]
-    D -- 否 --> F[接受降级<br/>或改用内存映射显式控制]
+    A[Projection query performance unsatisfactory] --> B{Trace shows degradation?}
+    B -- No --> C[Optimize SQL / indexes etc.]
+    B -- Yes --> D{Is trigger avoidable?}
+    D -- Yes --> E[Split projection DTO / use plain class<br/>Remove non-translatable attributes]
+    D -- No --> F[Accept degradation<br/>or switch to explicit in-memory mapping]
 ```
 
-先确认降级原因（Trace），再判断触发项是否可避免。避免不了时，接受降级是合理选择，不必强行绕开。
+First confirm degradation cause (via Trace), then assess whether the trigger is avoidable. If unavoidable, accepting degradation is a reasonable and intentional choice — no need to force workarounds.
 
 ---
 
-## 5. 常见疑问
+## 5. Frequently Asked Questions
 
-**降级后结果和正常路径完全一样吗？**
+**Are results after degradation identical to the normal path?**
 
-映射结果一致（同一套映射配置），但执行路径不同：降级路径先查实体再内存映射，多一次查询往返；自动 Include 加载导航数据后，嵌套映射在内存完成。
+Yes — mapping results are identical (same configuration), but execution differs: degraded path first fetches entities, then maps in memory (extra round-trip); auto-included navigation data enables nested mapping entirely in memory.
 
-**如何知道某个查询是否降级了？**
+**How do I know whether a given query degraded?**
 
-开启 `MapTracer.GloballyEnabled = true`，降级查询输出带原因的诊断行（§3.2）。也可在测试中对降级原因做断言。
+Enable `MapTracer.GloballyEnabled = true`; degraded queries emit diagnostic lines with reasons (§3.2). You may also assert degradation reasons in tests.
 
-**所有 ORM 扩展包都有降级吗？**
+**Do all ORM extension packages support degradation?**
 
-FreeSql 与 EFCore 有降级检测器；Dapper 无检测器，始终走内存映射全管道（`SELECT` 完全由用户控制，无 SQL 侧投影能力）。
+FreeSql and EFCore include degradation detectors; Dapper has *no* detector and always uses full in-memory mapping (`SELECT` fully controlled by user — no SQL-side projection capability).
 
-**降级会影响事务或分页吗？**
+**Does degradation affect transactions or pagination?**
 
-不影响。降级发生在终端方法内部（查询执行阶段），分页参数（`ToPagedList`）在 SQL 侧正常执行，降级只影响查询结果到 DTO 的映射方式。
+No. Degradation occurs inside terminal methods (query execution phase); pagination parameters (e.g., `ToPagedList`) execute normally in SQL — only the mapping step from query result to DTO changes.
 
-**`AsDto` 链上写了 `GroupBy` 会怎样？**
+**What happens if `GroupBy` appears in the `AsDto` chain?**
 
-编译即报错（不是运行时异常）：`NCMapperFreeSqlGuardExtensions` 对 GroupBy 等不兼容链路标注了 `[Obsolete(error: true)]`，编译错误消息内直接给出替代写法。写法勘误见 [freesql-single-table](../how-to/orm/freesql-single-table.md) 的「误用 2：GroupBy + AsDto」与 [freesql-advanced](../how-to/orm/freesql-advanced.md) 的「误用 1：GroupBy + AsDto」（源码锚：NCMapperFreeSqlGuardExtensions.cs:15）。
+Compile-time error (not runtime): `NCMapperFreeSqlGuardExtensions` marks incompatible chains like `GroupBy` with `[Obsolete(error: true)]`. Error messages directly suggest alternatives. See [freesql-single-table](../how-to/orm/freesql-single-table.md) (“Misuse 2: GroupBy + AsDto”) and [freesql-advanced](../how-to/orm/freesql-advanced.md) (“Misuse 1: GroupBy + AsDto”) (source anchor: `NCMapperFreeSqlGuardExtensions.cs:15`).
 
-**EF Core 侧的同类拦截呢？**
+**What about EF Core’s equivalent interception?**
 
-同型：`NCMapperEFCoreGuardExtensions` 对 `GroupBy` 后与已脱离 `IQueryable` 域的 `AsDto` 链标注 `[Obsolete(error: true)]`，编译即报错。详见 [efcore-projection §7 GroupBy 编译期拦截](../how-to/orm/efcore-projection.md)（源码锚：NCMapperEFCoreGuardExtensions.cs:14）。
-
----
-
-## 速查表
-
-| 概念 | 说明 |
-|------|------|
-| 降级定义 | SQL 无法翻译时自动切二步映射（SQL 查实体 + 内存映射） |
-| 触发条件 | 无参构造器缺失 / `[Convert]` / `[Mask]` / 忽略清单 / 集合 / 深度 / PostMap |
-| ORM 差异 | EFCore 深度 8、FreeSql 深度 3、Dapper 无检测器 |
-| 降级行为 | 结果一致 + 自动 Include + Trace 可观测 |
-| 观测方式 | `MapTracer.GloballyEnabled = true` 查看降级原因 |
-| 避免建议 | 投影 DTO 保持纯属性、用普通类、拆分嵌套 |
+Same pattern: `NCMapperEFCoreGuardExtensions` marks `AsDto` chains following `GroupBy` (and those already outside `IQueryable` domain) with `[Obsolete(error: true)]`, causing compile-time errors. See [efcore-projection §7 GroupBy Compile-Time Interception](../how-to/orm/efcore-projection.md) (source anchor: `NCMapperEFCoreGuardExtensions.cs:14`).
 
 ---
 
-## 相关文档
+## Quick Reference Table
 
-- [explanation ORM Projection](./orm-projection-design.md)：降级检测与自动 Include 实现
-- [explanation 双引擎架构](./dual-engine.md)：两引擎协作原理
-- [explanation 自适应路由机制](./adaptive-routing.md)：投影/降级作为自动选路决策点的总览视角
-- [ORM 投影场景演练](../tutorials/orm-projection-tutorial.md)：降级在业务场景中的表现
-- [验证与诊断](../how-to/infrastructure/validation.md)：Trace 使用说明
-- [映射规则（语义）](./semantics/mapping-rules.md)：忽略清单与映射规则
+| Concept | Description |
+|---------|-------------|
+| Degradation definition | Automatic fallback to two-step mapping (SQL entity query + in-memory mapping) when SQL translation fails |
+| Trigger conditions | Missing parameterless constructor / `[Convert]` / `[Mask]` / global ignore list match / collections / nesting depth / `PostMap` |
+| ORM differences | EFCore max depth = 8, FreeSql max depth = 3, Dapper has no detector |
+| Degradation behavior | Result-consistent + auto `Include` + trace-observable |
+| Observation method | Set `MapTracer.GloballyEnabled = true` to view degradation reasons |
+| Avoidance tips | Keep projection DTOs pure, prefer plain classes, split nested DTOs |
 
-Fluent DTO 双态（纯可翻译投影 / Mask 强制降级）的可运行演示（场景 501）：
+---
 
-[!code-csharp[Fluent DTO × ORM AsDto 双态四形态](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode)]
+## Related Documentation
 
-[!code-csharp[Fluent DTO × ORM AsDto 双态四形态 · ECoreFluentMaskDowngrade](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_ECoreFluentMaskDowngrade)]
+- [explanation ORM Projection](./orm-projection-design.md): Degradation detection & auto-`Include` implementation  
+- [explanation Dual-Engine Architecture](./dual-engine.md): How two engines collaborate  
+- [explanation Adaptive Routing Mechanism](./adaptive-routing.md): Projection/degradation as automatic routing decision points  
+- [ORM Projection Scenario Walkthrough](../tutorials/orm-projection-tutorial.md): Real-world degradation behavior  
+- [Validation & Diagnostics](../how-to/infrastructure/validation.md): `Trace` usage guide  
+- [Mapping Rules (Semantics)](./semantics/mapping-rules.md): Ignore list and mapping rule semantics  
 
-[!code-csharp[Fluent DTO × ORM AsDto 双态四形态 · FreeSqlFluentProjection](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_FreeSqlFluentProjection)]
+Runnable demonstration of Fluent DTO dual-state behavior (purely translatable projection vs. `Mask`-forced degradation) — Scenario 501:
 
-[!code-csharp[Fluent DTO × ORM AsDto 双态四形态 · FreeSqlFluentMaskDowngrade](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_FreeSqlFluentMaskDowngrade)]
+[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode)]
+
+[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms · ECoreFluentMaskDowngrade](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_ECoreFluentMaskDowngrade)]
+
+[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms · FreeSqlFluentProjection](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_FreeSqlFluentProjection)]
+
+[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms · FreeSqlFluentMaskDowngrade](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_FreeSqlFluentMaskDowngrade)]

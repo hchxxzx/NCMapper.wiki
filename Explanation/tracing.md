@@ -1,74 +1,74 @@
-<!-- 来源：NCMapper 主技术文档 §13 映射诊断 Trace -->
-## 13. 映射诊断 Trace
+<!-- Source: NCMapper Main Technical Documentation §13 Mapping Trace -->
 
-映射过程对开发者是黑盒：某属性为何没映射、走的是直接赋值还是类型转换、嵌套对象如何处理——这些决策默认不可见。开启 `TraceEnabled` 后，每次映射输出每个属性的映射方式（direct / nested / json / convert / ignored），将黑盒变为可观测过程，快速定位映射结果不符合预期的根因。
+## 13. Mapping Trace
 
-[!code-csharp[全局启用映射追踪（开关 + 回调通道）](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
+The mapping process is a black box to developers: why a certain property wasn’t mapped, whether direct assignment or type conversion was used, and how nested objects are handled—these decisions are invisible by default. When `TraceEnabled` is turned on, each mapping operation outputs the mapping strategy applied to every property (`direct` / `nested` / `json` / `convert` / `ignored`), transforming the black-box process into an observable one and enabling rapid root-cause analysis when mapping results deviate from expectations.
 
-**典型应用场景** —
+[!code-csharp[Enable mapping trace globally (toggle + callback channel)](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
 
-| 场景         | 说明                                         |
-| ---------- | ------------------------------------------ |
-| 排查字段为 null | 某属性映射后为 null，查看 Trace 确认是 ignored 还是源属性不存在 |
-| 定位类型转换路径   | 确认某字段走 direct 还是 convert，排查转换结果异常          |
-| 验证忽略配置     | 确认 `[MapIgnore]` 是否生效，被忽略的属性显示 ignored     |
-| 嵌套映射分析     | 查看嵌套对象走 nested 还是 json，排查深拷贝/嵌套问题          |
-| 日志归档       | 输出到文件，事后分析生产环境的映射行为                        |
+**Typical use cases**—
 
-[!code-csharp[Trace 输出重定向文件事后分析](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_OutputToFile)]
+| Scenario | Description |
+|----------|-------------|
+| Diagnosing `null` fields | A property maps to `null`; inspect the Trace output to determine whether it was `ignored` or whether the source property simply does not exist. |
+| Identifying type conversion paths | Confirm whether a field used `direct` assignment or `convert`, helping diagnose unexpected conversion results. |
+| Validating ignore configurations | Verify whether `[MapIgnore]` takes effect—the ignored properties appear as `ignored` in the trace. |
+| Analyzing nested mappings | Check whether nested objects were handled via `nested` or `json` strategies, aiding diagnosis of deep-copy or nesting issues. |
+| Log archiving | Output trace to a file for post-hoc analysis of mapping behavior in production environments. |
 
-#### 13.1 AsDto 投影诊断
+[!code-csharp[Redirect trace output to file for post-hoc analysis](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_OutputToFile)]
 
-开启 MapTracer 后，AsDto 投影的决策链路完整可观测——正常投影、降级触发、属性跳过、点路径匹配、扁平化匹配均有 Trace 输出。
+#### 13.1 AsDto Projection Diagnostics
 
-[!code-csharp[追踪开关简形](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
+When `MapTracer` is enabled, the full decision chain for `AsDto` projections becomes fully observable—normal projection, fallback triggers, property skips, dot-path matching, and flattening matching all emit trace entries.
 
-**典型诊断场景**：
+[!code-csharp[Concise trace toggle](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
 
-| 场景                 | Trace 输出示例                                                                          |
-| ------------------ | ----------------------------------------------------------------------------------- |
-| 降级触发               | `[EFCore AsDto] 降级: OrderEntity → OrderDto, 原因: 属性 Amount 标注了 Convert（需要降级）`   |
-| 点路径匹配              | `[EFCore Projection] 点路径 'Address.City' → Address.City 匹配成功`                        |
-| 点路径失败              | `[EFCore Projection] 点路径 'A.B' 在分段 'B' 处失败（类型 X 中未找到属性）`                            |
-| 集合投影跳过             | `[EFCore Projection] 跳过集合投影 Items→OrderItemDto（原因: 深度 9 超过上限 8）`                    |
-| FreeSql 降级         | `[FreeSql AsDto] 降级: OrderEntity → OrderDto, 原因: 集合导航投影，FreeSql 不支持集合子查询翻译`         |
-| FreeSql 自动 Include | `[FreeSql AsDto] 自动 Include: Order→Customer, Order→Items`                           |
-| 属性跳过               | `[EFCore Projection] 跳过目标属性 Phone（原因: 源类型 UserEntity 中未找到源字段 Phone，且点路径/扁平化均无匹配路径）` |
+**Typical diagnostic scenarios**:
 
-> **注意**：MapTracer 输出包含类型名和属性名，生产环境建议仅在诊断时开启。
+| Scenario | Example Trace Output |
+|----------|----------------------|
+| Fallback triggered | `[EFCore AsDto] Fallback: OrderEntity → OrderDto, Reason: Property Amount is annotated with Convert (requires fallback)` |
+| Dot-path match | `[EFCore Projection] Dot-path 'Address.City' → Address.City matched successfully` |
+| Dot-path failure | `[EFCore Projection] Dot-path 'A.B' failed at segment 'B' (property not found in type X)` |
+| Collection projection skipped | `[EFCore Projection] Skipped collection projection Items→OrderItemDto (Reason: Depth 9 exceeds maximum depth 8)` |
+| FreeSql fallback | `[FreeSql AsDto] Fallback: OrderEntity → OrderDto, Reason: Collection navigation projection unsupported by FreeSql’s subquery translation` |
+| FreeSql automatic `Include` | `[FreeSql AsDto] Auto-included: Order→Customer, Order→Items` |
+| Property skipped | `[EFCore Projection] Skipped target property Phone (Reason: Source field Phone not found in source type UserEntity; no matching dot-path or flattened path exists)` |
 
-#### 13.2 Enable() 工厂与链式配置
+> **Note**: `MapTracer` output includes type names and property names. In production environments, enable tracing only during diagnostics.
 
-除全局 `Mapper.TraceEnabled` / `Mapper.TraceOutput` 方式外，`MapTraceOptions` 提供 `Enable()` 工厂方法创建按调用配置的 TraceOptions 实例，适合单次映射或测试场景：
+#### 13.2 `Enable()` Factory and Fluent Configuration
 
-链式启用（按调用配置）— Mapper.Map 无 options 重载；按调用 Trace 分析通过 `MapTracer.Trace` 提供（生成映射关系报告，不执行映射），可运行版本：
+In addition to the global `Mapper.TraceEnabled` / `Mapper.TraceOutput` settings, `MapTraceOptions` provides the `Enable()` factory method to create `TraceOptions` instances configured per call—ideal for one-off mappings or test scenarios.
 
-[!code-csharp[按调用 Trace 报告捕获（内存包含检查）](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_PerCallOptions)]
+Fluent enablement (per-call configuration)—`Mapper.Map` overloads without `options` parameters are unaffected; per-call trace analysis is provided via `MapTracer.Trace` (which generates a mapping relationship report *without* executing the mapping). Runnable version:
 
-输出到 StringWriter（测试场景）——TextWriter 捕获形态的可运行版本：
+[!code-csharp[Per-call trace report capture (with in-memory containment check)](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_PerCallOptions)]
 
-[!code-csharp[StringWriter 捕获 Trace 输出](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceToWriter)]
+Output to `StringWriter` (test scenario)—a runnable version using `TextWriter`-based capture:
 
-`MapTraceOptions` 三个配置项均为可选，未设置时回退到全局配置：
-- `Enabled` — 是否启用 Trace 输出（默认 `false`）
-- `Output` — 输出目标 `TextWriter`（默认 `Console.Out`）
-- `ShowValues` — 是否输出属性值（默认 `false`，开启后 [Mask] 属性显示 `[MASKED]` 而非原值）
+[!code-csharp[Capture trace output to StringWriter](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceToWriter)]
 
-> **相关 API**：`MapTracer.GloballyEnabled`——全局 Trace 开关（`public static bool`，默认 `false`；开启后所有映射操作输出 Trace，除非按调用覆盖）；与上述按调用配置的 `MapTraceOptions.Enable()` 成对：全局场景用前者，单次映射/测试场景用后者（源码锚：MapTracer.cs:64）。
+All three `MapTraceOptions` configuration properties are optional and fall back to global defaults if unset:
+- `Enabled` — Whether to enable trace output (default: `false`)
+- `Output` — Target `TextWriter` for output (default: `Console.Out`)
+- `ShowValues` — Whether to output property values (default: `false`; when enabled, `[Mask]`-annotated properties display `[MASKED]` instead of raw values)
 
-#### 13.3 LogCallback 集成日志框架
+> **Related API**: `MapTracer.GloballyEnabled` — Global trace toggle (`public static bool`, default `false`; when enabled, all mapping operations emit trace output unless overridden per-call). Paired with the per-call `MapTraceOptions.Enable()`: use the former for global scenarios, the latter for one-off mappings or testing (source anchor: `MapTracer.cs:64`).
 
-`MapTracer.LogCallback` 是独立于 `GlobalOutput` 的日志回调通道，接受 `Action<string>` 委托。设置后 Trace 输出会同时写入 `GlobalOutput` 和回调——适合集成 ILogger、Serilog、NLog 等日志框架：
+#### 13.3 `LogCallback` Integration with Logging Frameworks
 
-[!code-csharp[LogCallback 日志集成（收集器形态，用后恢复）](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
+`MapTracer.LogCallback` is a logging callback channel independent of `GlobalOutput`, accepting an `Action<string>` delegate. When set, trace output is written to *both* `GlobalOutput` and the callback—ideal for integrating with logging frameworks such as `ILogger`, Serilog, or NLog:
 
-> **输出通道行为**：`GlobalOutput`（默认 `Console.Out`）和 `LogCallback` 是两个独立通道——Trace 内容会同时写入两者。`GlobalOutput` 可通过 `Mapper.TraceOutput` 全局替换或 `MapTraceOptions.Output` 按调用覆盖；`LogCallback` 仅全局设置（`MapTracer.LogCallback`）。
+[!code-csharp[LogCallback integration (collector pattern, restore after use)](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
 
-## 可运行演示（场景 607）
+> **Output channel behavior**: `GlobalOutput` (default `Console.Out`) and `LogCallback` are two independent channels—trace content is written to both simultaneously. `GlobalOutput` can be replaced globally via `Mapper.TraceOutput` or overridden per-call via `MapTraceOptions.Output`; `LogCallback` is configurable only globally (`MapTracer.LogCallback`).
 
-[!code-csharp[全局 TraceEnabled 开关全流程（含恢复）](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
+## Runnable Demos (Scenario 607)
 
-[!code-csharp[按调用追踪报告（四类映射方式标记全覆盖断言）](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_PerCallOptions)]
+[!code-csharp[Full workflow for global `TraceEnabled` toggle (including restoration)](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_GlobalEnabled)]
+
+[!code-csharp[Per-call trace report (comprehensive assertion covering all four mapping strategies)](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_PerCallOptions)]
 
 ---
-

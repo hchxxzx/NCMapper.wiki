@@ -1,27 +1,23 @@
----
-wiki-id: how-to/orm/freesql-advanced
-涉及诊断码: （无）
-库版本: v1.0.0+
-更新时间: 2026-09-15
----
+# FreeSql Projection (Part III): Advanced Terminal Methods
 
-# FreeSql 投影（三）：高级终端方法
+## Overview
 
-## 概述
+This article covers advanced terminal methods integrated into FreeSql: `ToTreeList`, `ToDictionary`, `ToChunkDto`, `ToListAsync`, and their asynchronous variants. These methods are invoked in a fluent chain after `.AsDto()`, supporting tree-structured data, dictionary mapping, chunked reading, and asynchronous operations.
 
-本篇覆盖 FreeSql 集成的高级终端方法：`ToTreeList`、`ToDictionary`、`ToChunkDto`、`ToListAsync`，以及异步变体。这些方法在 `AsDto()` 后链式调用，覆盖树形数据、字典、分批读取、异步等场景。
-
-核心 API：`.AsDto().ToTreeList<TDto>()` / `.AsDto().ToDictionary<TDto>(keySelector)` / `.AsDto().ToChunkDto<TDto>(size, action)`
+Core APIs:  
+`.AsDto().ToTreeList<TDto>()` /  
+`.AsDto().ToDictionary<TDto>(keySelector)` /  
+`.AsDto().ToChunkDto<TDto>(size, action)`
 
 ---
 
-## 1. ToTreeList：树形数据投影
+## 1. ToTreeList: Tree-Structured Data Projection
 
-### 用法
+### Usage
 
-将扁平的父子结构数据（含 `ParentId` 字段）映射为树形 DTO 列表：
+Maps flat hierarchical data (with a `ParentId` field) into a tree-shaped DTO list:
 
-> ⚠️ **FreeSql ToTreeList 不读 `[MapTree]` 特性**。FreeSql 使用原生树构建能力（基于 `ParentId` 字段名约定或 `[Navigate(nameof(ParentId))]` 特性）。`[MapTree]` 仅 Dapper ToTreeList 读取（见 [Dapper（二）](dapper-advanced.md)）。
+> ⚠️ **FreeSql `ToTreeList` does not read the `[MapTree]` attribute**. FreeSql uses its native tree-building capability—based on either the conventional `ParentId` field name or the `[Navigate(nameof(ParentId))]` attribute. The `[MapTree]` attribute is only consumed by Dapper’s `ToTreeList` (see [Dapper (Part II)](dapper-advanced.md)).
 
 ```csharp
 using FreeSql.DataAnnotations;
@@ -30,10 +26,11 @@ using NCMapper.FreeSql;
 public class CategoryEntity
 {
     public int NodeId { get; set; }
-    public int? ParentNodeId { get; set; }  // 父节点 ID（FreeSql 约定字段名）
+    public int? ParentNodeId { get; set; }  // Parent node ID (FreeSql naming convention)
     public string Name { get; set; } = "";
 
-    // 自引用导航属性 — FreeSql 原生树构建依据，也是 DTO 子集合的映射源
+    // Self-referencing navigation property — used by FreeSql's native tree building,
+    // and serves as the source for DTO child collection mapping
     [Navigate(nameof(ParentNodeId))]
     public List<CategoryEntity> Children { get; set; } = new();
 }
@@ -47,102 +44,102 @@ public class CategoryDto
     [MapProperty(typeof(CategoryEntity), nameof(CategoryEntity.ParentNodeId))]
     public int? ParentId { get; set; }
 
-    // 与实体导航属性同名 — MapList 按名递归映射（勿标 [MapIgnore]）
+    // Must match the entity's navigation property name — `MapList` performs recursive name-based mapping.
+    // Do NOT apply `[MapIgnore]`; otherwise, even matching names result in silent flattening (empty `Children`),
+    // and the strict name-matching validation cannot intercept it.
     public List<CategoryDto> Children { get; set; } = new();
 }
-
 ```
 
-[!code-csharp[FreeSql ToTreeList 树形投影](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToTreeList)]
+[!code-csharp[FreeSql ToTreeList Tree Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToTreeList)]
 
-**要点**：
+**Key Points**:
 
-- 实体需有父键字段与自引用导航属性（`[Navigate(nameof(父键))]` 一对多集合，FreeSql 树形查询约定）
-- **DTO 子集合属性参与 `MapList` 按名映射**，须与实体自引用导航属性**同名**（元素类型为 DTO 自身，递归映射）；勿标 `[MapIgnore]`——否则同名也静默扁平（子集合恒空），且同名硬校验无法拦截
-- 返回 `List<TDto>`，其中根节点（父键为 null）在顶层，`Children` 属性递归填充
-- 支持多层嵌套，无层数限制（受 `MaxRecursionDepth` 控制）
-- 实体任一自引用导航名与 DTO 任一自引用集合名同名即通过（任一命中）；全不匹配抛 `MapConfigurationException`（同名硬校验，见下方警示）
+- The entity must contain both a parent-key field and a self-referencing navigation property (`[Navigate(nameof(ParentKey))]` one-to-many collection), per FreeSql’s tree-query convention.
+- **The DTO’s child-collection property participates in `MapList`’s name-based mapping**, and must share the **exact same name** as the entity’s self-referencing navigation property (its element type must be the DTO itself, enabling recursive mapping). Do **not** annotate it with `[MapIgnore]`—otherwise, even name matches will silently flatten the hierarchy (leaving `Children` perpetually empty), and the strict name-match validation cannot catch this.
+- Returns `List<TDto>`, where root nodes (those with null parent key) appear at the top level, and `Children` properties are recursively populated.
+- Supports arbitrarily deep nesting (bounded only by `MaxRecursionDepth`).
+- Matching succeeds if *any* self-referencing navigation property name in the entity matches *any* self-referencing collection property name in the DTO (first match wins). If no names match, `MapConfigurationException` is thrown (see warning below).
 
-> ⚠️ **同名硬校验**：FreeSql `ToTreeList`/`ToTreeListAsync` 入口校验 DTO 自引用集合属性名与实体自引用导航属性名——**全不匹配时抛 `MapConfigurationException`**（此前行为：静默丢子树、仅返回根节点，`Children` 恒空）。异常消息列出两侧全部候选属性名并含迁移引导：将 DTO 子集合属性重命名为与实体导航同名（或调整实体导航属性名）。注意 FreeSql 不读 `[MapTree]`，自定义子集合属性名在此路径无效（Dapper 树契约见 [Dapper（二）](dapper-advanced.md)）；实体无自引用导航属性时跳过校验（普通非树场景零影响）。
+> ⚠️ **Strict Name-Match Validation**: FreeSql’s `ToTreeList`/`ToTreeListAsync` validates that the DTO’s self-referencing collection property name matches the entity’s self-referencing navigation property name. **If no names match, `MapConfigurationException` is thrown** (previously, unmatched cases silently omitted subtrees and returned only roots with empty `Children`). The exception message lists all candidate property names from both sides and includes migration guidance: rename the DTO’s child-collection property to match the entity’s navigation property name (or vice versa). Note: FreeSql ignores `[MapTree]`; customizing the DTO’s child-collection property name has no effect here (Dapper’s tree contract is documented in [Dapper (Part II)](dapper-advanced.md)). If the entity lacks any self-referencing navigation property, validation is skipped (no impact on non-tree scenarios).
 
 ---
 
-## 2. ToChunkDto：分批读取
+## 2. ToChunkDto: Chunked Reading
 
-### 用法
+### Usage
 
-大数据量场景的分批回调，每批 size 条，走客户端内存映射路径（编译投影委托在内存中逐条映射，
-非 SQL 侧投影，说明如下）：
+Callback-based chunked reading for large datasets—each chunk contains `size` items—and uses client-side in-memory mapping (compiled projection delegates map items one-by-one in memory, *not* SQL-side projection, as explained below):
 
-[!code-csharp[FreeSql 分批读取 ToChunkDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
+[!code-csharp[FreeSql Chunked Reading via ToChunkDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
 
-**要点**：
+**Key Points**:
 
-- 大数据量场景的分批回调，每批 size 条
-- 客户端内存映射：`ToChunk` 按批取实体后在内存中映射（内存占用按批可控，非 SQL 侧投影）
-- 正常路径与降级路径均先自动 `Include` 导航属性（此前正常路径不 Include，致导航静默 null，已修复）
-- 异步版本 `ToChunkDtoAsync<TDto>(size, asyncAction, cancellationToken)` 已提供——真异步实现：逐页 `Skip/Take` + `ToListAsync(ct)` 取数，每轮取数前检查取消令牌（取消后不再触发回调）
-- 异步版与同步版的内存语义差异：同步版走 FreeSql 原生 `ToChunk` 流式分块，异步版为逐页查询（每页仅物化 size 条，内存占用仍按批可控）
-- `Skip/Take` 分页依赖稳定排序：请在查询上自备 `OrderBy`，否则大结果集跨页取数可能静默漏行/重行
+- Callback-based chunked reading for large datasets, with configurable chunk size.
+- Client-side in-memory mapping: `ToChunk` fetches entities in batches and maps them in memory (memory usage remains bounded per batch; no SQL-side projection).
+- Both normal and fallback paths now automatically `Include` navigation properties (previously, the normal path did not `Include`, causing navigation properties to be silently `null`; this has been fixed).
+- Asynchronous variant `ToChunkDtoAsync<TDto>(size, asyncAction, cancellationToken)` is available—a true async implementation: pages are fetched using `Skip/Take` + `ToListAsync(ct)`, and cancellation tokens are checked before each page fetch (callbacks won’t execute after cancellation).
+- Memory semantics differ between sync and async versions: the synchronous version uses FreeSql’s native streaming `ToChunk` block processing, while the asynchronous version performs paginated queries (only `size` items are materialized per page; memory usage remains bounded per batch).
+- `Skip/Take` pagination relies on stable sorting: always include an explicit `OrderBy` clause in your query; otherwise, large result sets may silently skip or duplicate rows across pages.
 
 ---
 
 ## 3. ToDictionary
 
-### 用法
+### Usage
 
-将查询结果映射为字典，Key 由实体属性选择：
+Maps query results to a dictionary, selecting keys from entity properties:
 
-[!code-csharp[FreeSql ToDictionary 字典投影](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToDictionary)]
+[!code-csharp[FreeSql ToDictionary Dictionary Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToDictionary)]
 
-**要点**：
+**Key Points**:
 
-- Key 选择器作用于 `TSource`（源实体），非 `TDto`（实现签名 `ToDictionary<TKey, TTarget>(Func<TSource, TKey>)`）
-- 返回 `Dictionary<TKey, TDto>`
-- 如果有重复 Key，后者覆盖前者
+- The key selector operates on `TSource` (the source entity), *not* `TDto` (signature: `ToDictionary<TKey, TTarget>(Func<TSource, TKey>)`).
+- Returns `Dictionary<TKey, TDto>`.
+- Duplicate keys overwrite earlier entries.
 
-### 多表查询的 ToDictionary
+### ToDictionary in Multi-Table Queries
 
 ```csharp
 var dict = fsql.Select<OrderEntity, CustomerEntity>()
     .LeftJoin((o, c) => o.UserId == c.Id)
     .AsDto()
-    .ToDictionary<int, OrderDetailDto>(o => o.OrderId);  // keySelector 参数为主表实体
+    .ToDictionary<int, OrderDetailDto>(o => o.OrderId);  // keySelector operates on the primary table entity
 ```
 
 ### ToLookup
 
-将查询结果映射为分组查找表（`ILookup<TKey, TDto>`）：
+Maps query results to a grouped lookup table (`ILookup<TKey, TDto>`):
 
-[!code-csharp[FreeSql 分组查找表 ToLookup（keySelector 作用于源实体）](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToLookup)]
+[!code-csharp[FreeSql Grouped Lookup Table via ToLookup (keySelector operates on source entity)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToLookup)]
 
-**要点**：
+**Key Points**:
 
-- Key 选择器作用于 `TSource`（源实体），非 `TDto`（实现签名 `ToLookup<TKey, TTarget>(Func<TSource, TKey>)`）
-- 返回 `ILookup<TKey, TDto>`；`ILookup` 索引器对不存在的键返回空序列（不抛异常）
-- FreeSql 3.5.103 不提供 ToLookup/ToLookupAsync，实现为同步 `ToList` 取实体 + 内存分组（每组批量 `MapList` 映射）
+- The key selector operates on `TSource` (the source entity), *not* `TDto` (signature: `ToLookup<TKey, TTarget>(Func<TSource, TKey>)`).
+- Returns `ILookup<TKey, TDto>`; the indexer returns an empty sequence (no exception) for missing keys.
+- FreeSql 3.5.103 does not provide `ToLookup`/`ToLookupAsync`; implementation falls back to synchronous `ToList` to fetch entities, followed by in-memory grouping (each group is mapped in bulk via `MapList`).
 
 ---
 
-## 4. 异步终端方法
+## 4. Asynchronous Terminal Methods
 
-| 方法 | 说明 | 返回类型 |
+| Method | Description | Return Type |
 |---|---|---|
-| `.ToListAsync<TDto>()` | 异步列表 | `Task<List<TDto>>` |
-| `.FirstAsync<TDto>()` | 异步首条（无记录时返回 `null`） | `Task<TDto?>` |
-| `.ToDictionaryAsync<TKey, TDto>()` | 异步字典 | `Task<Dictionary<TKey, TDto>>` |
-| `.ToChunkDtoAsync<TDto>(size, action)` | 异步分批 | `Task` |
+| `.ToListAsync<TDto>()` | Asynchronous list retrieval | `Task<List<TDto>>` |
+| `.FirstAsync<TDto>()` | Asynchronous first item (returns `null` if none found) | `Task<TDto?>` |
+| `.ToDictionaryAsync<TKey, TDto>()` | Asynchronous dictionary mapping | `Task<Dictionary<TKey, TDto>>` |
+| `.ToChunkDtoAsync<TDto>(size, action)` | Asynchronous chunked reading | `Task` |
 
-### 用法
+### Usage
 
 ```csharp
-// 异步列表
+// Asynchronous list
 var dtos = await fsql.Select<UserEntity>()
     .Where(u => u.Age > 20)
     .AsDto()
     .ToListAsync<UserDto>();
 
-// 异步首条
+// Asynchronous first item
 var first = await fsql.Select<UserEntity>()
     .Where(u => u.Id == 1)
     .AsDto()
@@ -151,9 +148,9 @@ var first = await fsql.Select<UserEntity>()
 
 ---
 
-## 5. IncludeMany：子集合投影
+## 5. IncludeMany: Child Collection Projection
 
-当 DTO 包含子集合属性时，用 `IncludeMany` 预加载子集合数据：
+When a DTO contains a child collection property, use `IncludeMany` to eagerly load child collection data:
 
 ```csharp
 public class OrderEntity
@@ -168,146 +165,151 @@ public class OrderDto
     public int OrderId { get; set; }
     public List<OrderItemDto> Items { get; set; } = new();
 }
-
 ```
 
-[!code-csharp[IncludeMany 预加载子集合后 AsDto 投影（场景 503）](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+[!code-csharp[IncludeMany Eager Loading of Child Collections Followed by AsDto Projection (Scenario 503)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
 
-**要点**：
+**Key Points**:
 
-- `IncludeMany` 预加载子集合（一对多关系）
-- 子集合字段裁剪：DTO 的子集合属性决定 IncludeMany 的 SELECT 列
-- 投影路径下 `IncludeMany` 自动列裁剪；降级路径需手动处理
+- `IncludeMany` eagerly loads child collections (one-to-many relationships).
+- Field trimming for child collections: the DTO’s child collection property determines which columns `IncludeMany` selects.
+- Column trimming is automatic under projection paths; manual handling is required in fallback paths.
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：GroupBy + AsDto
+### Misuse 1: GroupBy + AsDto
 
 ```csharp
-// ❌ 误用：GroupBy + AsDto 不受支持
-// FreeSql GroupBy 后返回 ISelectGrouping<TKey,TValue>（分组聚合），不再是实体查询
-// → 无法做实体→DTO 属性映射，NCMapper 用 [Obsolete(error:true)] 编译期拦截此用法
+// ❌ Misuse: GroupBy + AsDto is unsupported
+// FreeSql’s GroupBy returns ISelectGrouping<TKey,TValue> (grouped aggregates), not entity queries
+// → No entity structure exists for NCMapper to perform property mapping.
+// NCMapper blocks this pattern at compile time using [Obsolete(error:true)]
 var dtos = fsql.Select<UserEntity>()
     .GroupBy(u => u.Age)
-    .AsDto()  // 编译错误！
+    .AsDto()  // Compile-time error!
     .ToList<UserAgeGroupDto>();
 ```
 
-> ℹ️ **拦截原因**：`GroupBy` 返回 `ISelectGrouping<TKey, TValue>`，元素是分组而非单条实体，不存在可供 NCMapper 做属性匹配的实体结构。NCMapper 以 `[Obsolete(error:true)]` 在编译期阻止该链式写法，并在错误信息中直接给出下述两条替代路径。
+> ℹ️ **Why blocked**: `GroupBy` returns `ISelectGrouping<TKey, TValue>`, whose elements are groups—not individual entities—so there is no entity structure for NCMapper to match properties against. NCMapper prevents this chain at compile time using `[Obsolete(error:true)]`, and the error message directly suggests the two alternative approaches below.
 
-**替代写法（两条路径）**：
+**Alternative Approaches (Two Paths)**:
 
 ```csharp
-// 路径 A（推荐）：FreeSql 原生聚合语法，在 SQL 侧完成 GROUP BY
-// 聚合结果直接映射到匿名类型/DTO，无需 NCMapper 投影介入
+// Path A (Recommended): Use FreeSql’s native aggregation syntax to perform GROUP BY in SQL
+// Aggregation results map directly to anonymous types/DTOs—no NCMapper projection needed
 var stats = fsql.Select<UserEntity>()
     .GroupBy(u => u.Age)
     .ToList(g => new { Age = g.Key, Count = g.Count() });
-// 也可映射到 DTO：.ToList<UserAgeGroupDto>(g => new UserAgeGroupDto { ... })
+// Can also map to DTO: .ToList<UserAgeGroupDto>(g => new UserAgeGroupDto { ... })
 
-// 路径 B（不推荐，仅提供实现途径）：先取内存再 LINQ 分组
-// 先 .AsDto().ToList() 把对象取出到内存，再用 LINQ 的 .GroupBy() 完成分组
+// Path B (Not recommended; provided only as an implementation option): Fetch into memory first, then LINQ GroupBy
+// First call .AsDto().ToList() to materialize objects in memory, then use LINQ’s .GroupBy()
 var rows = fsql.Select<UserEntity>()
     .AsDto()
-    .ToList<UserDto>();                 // 全量数据加载到内存
+    .ToList<UserDto>();                 // Full dataset loaded into memory
 var grouped = rows
-    .GroupBy(d => d.Age)                // 在内存中分组
+    .GroupBy(d => d.Age)                // Grouping performed in memory
     .Select(g => new { Age = g.Key, Count = g.Count() })
     .ToList();
 ```
 
-> ⚠️ **路径 B 不推荐**：必须先 `ToList` 把全量（或过滤后）数据拉进内存再客户端分组，**性能损失较大**，既多一次性全量物化开销，又失去 SQL 侧 `GROUP BY` 的下推与索引加速。若分组聚合可用 SQL 表达（计数/求和/均值等），**优先选用路径 A**；路径 B 仅作为确实无法用 SQL 聚合表达时的一种实现途径，请结合实际性能预算审慎选用。
+> ⚠️ **Path B is not recommended**: It requires loading the full (or filtered) dataset into memory before performing client-side grouping—resulting in **significant performance overhead**, including unnecessary full-materialization cost and loss of SQL-side `GROUP BY` pushdown and index acceleration. If grouping/aggregation can be expressed in SQL (e.g., counting, summing, averaging), **always prefer Path A**. Path B should only be considered when SQL-based aggregation is truly impossible—choose it carefully based on real-world performance constraints.
 
-### 误用 2：ToDictionary 的 keySelector 签名理解错误
+### Misuse 2: Incorrect Understanding of `ToDictionary`’s `keySelector` Signature
 
-`ToDictionary<TKey, TTarget>(Func<TSource, TKey> keySelector)` 的 keySelector 作用于**源实体（TSource）**（实现签名见 `NCMapperFreeSqlExtensions.ToDictionary`），不是投影后的 DTO（按 DTO 写法仅传单泛型参数时 TTarget 无法推断，直接编译错误）。
+The `keySelector` in `ToDictionary<TKey, TTarget>(Func<TSource, TKey> keySelector)` operates on the **source entity (`TSource`)** (see signature in `NCMapperFreeSqlExtensions.ToDictionary`), *not* the projected DTO. When only one generic parameter is supplied (i.e., `TTarget` is omitted), type inference fails and causes a compile-time error.
 
 ```csharp
-// ✅ 正确：keySelector 作用于源实体（TSource），Key = UserEntity.Id
+// ✅ Correct: keySelector operates on source entity (TSource); Key = UserEntity.Id
 var dict = fsql.Select<UserEntity>()
     .AsDto()
     .ToDictionary<int, UserDto>(u => u.Id);
 
-// ❌ 误用：仅传一个泛型参数（TTarget 无法推断 → CS0411 编译错误）
+// ❌ Misuse: Only one generic parameter supplied (TTarget cannot be inferred → CS0411 compile error)
 var dict = fsql.Select<UserEntity>()
     .AsDto()
     .ToDictionary<UserDto>(u => u.Id);
 ```
 
-### 误用 3：在 FreeSql 场景误用 [MapTree]
+### Misuse 3: Incorrectly Using `[MapTree]` in FreeSql Scenarios
 
 ```csharp
-// ❌ 误用：FreeSql ToTreeList 不读 [MapTree] 特性
-// [MapTree] 仅 Dapper ToTreeList 读取，FreeSql 使用原生树构建
+// ❌ Incorrect: FreeSql's ToTreeList does NOT read the `[MapTree]` attribute.
+// `[MapTree]` is only read by Dapper's ToTreeList; FreeSql uses its native tree-building capability.
 [MapFrom(typeof(CategoryEntity))]
-[MapTree("Id", nameof(CategoryEntity.ParentNodeId))]  // 位置参数形式（实现仅位置参数构造器，命名参数无法编译）
+[MapTree("Id", nameof(CategoryEntity.ParentNodeId))]  // Positional parameters only (constructor supports positional only; named parameters won't compile)
 public class CategoryDto { ... }
 
-// ✅ 正确：FreeSql ToTreeList 依赖父键字段名约定或 [Navigate] 特性
-// DTO 无需标注 [MapTree]；子集合属性与实体自引用导航同名（参与按名映射，勿标 [MapIgnore]）
+// ✅ Correct: FreeSql's ToTreeList relies on naming conventions for parent-key fields or the `[Navigate]` attribute.
+// DTOs do NOT require `[MapTree]`; child-collection properties must match the name of the self-referencing navigation property in the entity (participating in name-based mapping — do NOT apply `[MapIgnore]`).
 [MapFrom(typeof(CategoryEntity))]
 public class CategoryDto
 {
     public int NodeId { get; set; }
-    public List<CategoryDto> Children { get; set; } = new();  // 与实体导航同名，按名递归映射
+    public List<CategoryDto> Children { get; set; } = new();  // Name matches the entity's navigation property; recursive name-based mapping applies.
 }
 ```
 
-> `[MapTree]` 是 Dapper 集成专用的树形映射特性（支持自定义 IdProperty/ParentIdProperty 字段名）。FreeSql ToTreeList 基于 FreeSql 原生树构建能力，不读 `[MapTree]`。详见 [Dapper（二）：高级方法](dapper-advanced.md)。
+> `[MapTree]` is a tree-mapping attribute dedicated to Dapper integration (supporting customizable `IdProperty`/`ParentIdProperty` field names). FreeSql’s `ToTreeList` leverages FreeSql’s native tree-building capability and does **not** read `[MapTree]`. See [Dapper (II): Advanced Methods](dapper-advanced.md) for details.
 
 ---
 
-## 小结
+## Summary
 
-| 能力 | API | 特性 |
+| Capability | API | Notes |
 |---|---|---|
-| 树形投影 | `.AsDto().ToTreeList<TDto>()` | FreeSql 原生树构建（不读 [MapTree]，同名硬校验） |
-| 分批读取 | `.AsDto().ToChunkDto<TDto>(size, action)` | 客户端内存映射（按批可控）；异步版逐页真异步 |
-| 分组查找表 | `.AsDto().ToLookup<TKey, TDto>(keySelector)` | Key 作用于源实体（TSource）；同步取实体 + 内存分组 |
-| 字典 | `.AsDto().ToDictionary<TKey, TDto>(keySelector)` | Key 作用于源实体（TSource） |
-| 异步列表 | `.AsDto().ToListAsync<TDto>()` | 异步变体 |
-| 异步字典 | `.AsDto().ToDictionaryAsync<TKey, TDto>()` | 异步变体 |
-| 子集合 | `.IncludeMany(o => o.Items)` | 一对多预加载 |
-| GroupBy 拦截 | `[Obsolete(error:true)]` | 编译期阻止 |
-
-## Compose 多源投影（双表/三表 AsDto）
-
-FreeSql 多表 JOIN 场景下，NCMapper 提供 `NCMapperFreeSqlComposeExtensions` 的 `AsDto<T1, T2>()` / `AsDto<T1, T2, T3>()` 入口：把 `ISelect<(T1, T2)>` / `ISelect<(T1, T2, T3)>` 多表查询结果映射为合并 DTO。调用 `AsDto()` 后得到 `FreeSqlComposeDtoSelector<T1, T2>`（三元 `FreeSqlComposeDtoSelector3<T1, T2, T3>`）选择器，提供与单表投影同形的终端族（各 8 个：List/First 等形态）。
-
-[!code-csharp[FreeSql 双表 Join AsDto Compose](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_MultiTableTwoWay)]
-
-DTO 侧用 `[MapProperty]` 声明字段来自哪一源（与单表投影的同名匹配/异名规则一致）。本节示例即该形态的可运行演示。
-
-## Fluent DTO 支持现状
-
-- **ToTreeList 树构建**：Fluent 通道的 `Tree()`/`Tree(id, parent, children)` 声明与 `[MapTree]` 特性同享注册表承载（`RuntimeSnapshotStore.GetTreeConfig`，opt-in 语义——未声明不启用树挂载位判定），自定义三元组挂载与特性通道一致；
-- **属性级 NoAutoInclude**：Fluent `Member(d => d.X)` 段内无参终端 `NoAutoInclude` 声明经注册表（`IsPropertyNoAutoInclude`）在导航收集时跳过该属性的导航 Include，语义镜像属性级 `[MapNoAutoInclude]`；
-- **嵌套 Fluent 子 DTO**：投影翻译判定覆盖嵌套层（子 DTO 的不可翻译声明同样触发降级——嵌套链声明明细统一消费）。
+| Tree Projection | `.AsDto().ToTreeList<TDto>()` | Uses FreeSql’s native tree building (ignores `[MapTree]`; enforces strict name matching) |
+| Chunked Reading | `.AsDto().ToChunkDto<TDto>(size, action)` | Client-side memory mapping (controllable batch size); async version performs true per-page asynchronous execution |
+| Grouped Lookup Table | `.AsDto().ToLookup<TKey, TDto>(keySelector)` | Key selector operates on source entity (`TSource`); synchronously fetches entities then groups them in-memory |
+| Dictionary | `.AsDto().ToDictionary<TKey, TDto>(keySelector)` | Key selector operates on source entity (`TSource`) |
+| Async List | `.AsDto().ToListAsync<TDto>()` | Asynchronous variant |
+| Async Dictionary | `.AsDto().ToDictionaryAsync<TKey, TDto>()` | Asynchronous variant |
+| Child Collections | `.IncludeMany(o => o.Items)` | One-to-many eager loading |
+| `GroupBy` Interception | `[Obsolete(error:true)]` | Blocks usage at compile time |
 
 ---
 
+## Compose Multi-Source Projection (Two-Table / Three-Table `AsDto`)
 
-本页可运行演示（场景 503，FreeSql 内存模式）：
+In FreeSql multi-table JOIN scenarios, NCMapper provides `NCMapperFreeSqlComposeExtensions.AsDto<T1, T2>()` and `AsDto<T1, T2, T3>()`, which map results from `ISelect<(T1, T2)>` or `ISelect<(T1, T2, T3)>` queries into merged DTOs. After calling `AsDto()`, you obtain a `FreeSqlComposeDtoSelector<T1, T2>` (or `FreeSqlComposeDtoSelector3<T1, T2, T3>` for three tables), offering the same family of terminal methods as single-table projection (8 variants total: `List`, `First`, etc.).
 
-[!code-csharp[异步分批读取：ToChunkDtoAsync（OrderBy 稳定排序前提）](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToChunkDtoAsync)]
+[!code-csharp[FreeSql Two-Table JOIN AsDto Compose](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_MultiTableTwoWay)]
 
-[!code-csharp[分组查找表：ToLookup](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToLookup)]
+On the DTO side, use `[MapProperty]` to declare which source each field originates from (same name-matching and aliasing rules as single-table projection). The example in this section demonstrates this pattern in a runnable form.
 
-## 配套示例
+---
+
+## Current Fluent DTO Support Status
+
+- **`ToTreeList` Tree Building**: The Fluent pipeline’s `Tree()` / `Tree(id, parent, children)` declarations share the same registration store (`RuntimeSnapshotStore.GetTreeConfig`) with the `[MapTree]` attribute (opt-in semantics — tree mounting is disabled unless explicitly declared); custom triplet mounting behaves identically across both channels.
+- **Per-Property `NoAutoInclude`**: Within a Fluent `Member(d => d.X)` block, the parameterless terminal `NoAutoInclude` declaration registers via `IsPropertyNoAutoInclude` and causes the navigation collection phase to skip Include for that property — semantically mirroring the per-property `[MapNoAutoInclude]` attribute.
+- **Nested Fluent Sub-DTOs**: Projection translation checks propagate through nested layers (non-translatable declarations in sub-DTOs also trigger fallback — all nested declarations are uniformly consumed along the chain).
+
+---
+
+Runnable examples on this page (Scenario 503, FreeSql in-memory mode):
+
+[!code-csharp[Async Chunked Reading: `ToChunkDtoAsync` (requires stable `OrderBy` sorting)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToChunkDtoAsync)]
+
+[!code-csharp[Grouped Lookup Table: `ToLookup`](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToLookup)]
+
+---
+
+## Companion Examples
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 503
 ```
 
-代码见 `samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs` 中的 `ToChunkDtoAsyncDemo`、`ToLookupDemo` 等方法；场景 501 另含同步分批与导航读取演示（`05-Orm/FreeSqlScenarios.cs` 的 `ToChunkDto` / `IncludeNavigation`）。
+Source code resides in `samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs`, in methods such as `ToChunkDtoAsyncDemo` and `ToLookupDemo`. Scenario 501 additionally includes synchronous chunked reading and navigation loading demos (`ToChunkDto` / `IncludeNavigation` in `05-Orm/FreeSqlScenarios.cs`).
 
 ---
 
-## 进一步阅读
+## Further Reading
 
-- [FreeSql（一）：单表](freesql-single-table.md) · [FreeSql（二）：多表](freesql-multi-table.md)
-- 技术文档：[NCMapper.FreeSql 扩展包](../../explanation/orm-freesql.md) §11.2
-- 扩展源码：`src/NCMapper.FreeSql/NCMapperFreeSqlExtensions.cs`
+- [FreeSql (I): Single-Table](freesql-single-table.md) · [FreeSql (II): Multi-Table](freesql-multi-table.md)
+- Technical Documentation: [NCMapper.FreeSql Extension Package](../../explanation/orm-freesql.md) §11.2
+- Extension Source Code: `src/NCMapper.FreeSql/NCMapperFreeSqlExtensions.cs`

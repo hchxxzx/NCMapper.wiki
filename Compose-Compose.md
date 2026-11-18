@@ -1,96 +1,90 @@
----
-wiki-id: how-to/compose/compose
-涉及诊断码: NCMAP034
-库版本: v1.0.0+
-更新时间: 2026-09-15
----
+# Multi-Source Composition with Compose
 
-# Compose 多源合成
+## Overview
 
-## 概述
+`Compose` merges fields from multiple source objects (two or more) into a single DTO. The primary source is declared via `[MapFrom]`, while secondary sources are marked using `[MapProperty(typeof(SecondarySource), ...)]`. Multi-source composition is a distinguishing capability of NCMapper — most comparable mapping libraries do not support it.
 
-Compose 将多个源对象（2 个及以上）的字段合成到一个 DTO 中。主源通过 `[MapFrom]` 声明，副源通过 `[MapProperty(typeof(副源), ...)]` 标记。Compose 是 NCMapper 的差异化能力，同类映射库通常不支持多源合成。
+In addition to the attribute-based configuration, the **Fluent declarative API** also supports cross-source composition: `For<TSource, TTarget>().FromSource<TSubSource>(...)` provides a shorthand and grouping block (within which `Map`/`Convert` calls bind sub-source fields to the DTO across sources). At runtime, these bindings are processed by the same `Mapper.Compose` composition engine (the main pipeline `Mapper.Map` leaves such fields unassigned by default; composition fills them in). For details, see the dedicated *FromSource* section in [fluent/basics](../fluent/basics.md).
 
-除特性通道外，**Fluent 声明式通道**同样提供跨源组合：`For<TSource, TTarget>().FromSource<TSubSource>(...)` 速记与分组块（块内 `Map`/`Convert`）把子源字段跨源绑定到 DTO，运行时经相同的 `Mapper.Compose` 合成（主链面 `Mapper.Map` 该字段保持默认、合成面填充），详见 [fluent/basics](../fluent/basics.md) 的 FromSource 专节。
-
-核心 API：`Mapper.Compose<TTarget>(primarySource, secondarySource, ...)`（源对象数量不设上限）/ `Mapper.Compose<TTarget>(Action<TTarget>, primarySource, secondarySource, ...)`（回调居首）
+Core APIs:
+- `Mapper.Compose<TTarget>(primarySource, secondarySource, ...)` (unbounded number of source objects)
+- `Mapper.Compose<TTarget>(Action<TTarget>, primarySource, secondarySource, ...)` (callback as the first parameter)
 
 ---
 
-## 1. 双源合成
+## 1. Two-Source Composition
 
-### 用法
+### Usage
 
-一个 OrderEntity（主源）+ 一个 CustomerEntity（副源）→ OrderDetailDto。
+One `OrderEntity` (primary source) + one `CustomerEntity` (secondary source) → `OrderDetailDto`.
 
 ```csharp
 [MapFrom(typeof(OrderEntity))]
 public class OrderDetailDto
 {
-    // 主源字段：来自 OrderEntity
+    // Primary source field: from OrderEntity
     [MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderId))]
     public int OrderId { get; set; }
 
     [MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderNo))]
     public string OrderNumber { get; set; } = "";
 
-    // 副源字段：来自 CustomerEntity
+    // Secondary source field: from CustomerEntity
     [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Name))]
     public string CustomerName { get; set; } = "";
 
     [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Phone))]
     public string CustomerPhone { get; set; } = "";
 }
-
 ```
 
-[!code-csharp[Compose 两源合成调用](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+[!code-csharp[Two-source compose invocation](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
 
-**要点**：
+**Key Points**:
 
-- `[MapFrom(typeof(OrderEntity))]` 声明主源类型
-- `[MapProperty(typeof(CustomerEntity), ...)]` 标记副源字段
-- 主源由 `[MapFrom]` 声明的类型定位（**位置不限，不必是第一个参数**），其余参数按类型对号入座为副源
-- 未标注 `[MapProperty]` 的属性按同名从主源匹配
+- `[MapFrom(typeof(OrderEntity))]` declares the primary source type.
+- `[MapProperty(typeof(CustomerEntity), ...)]` marks fields sourced from secondary sources.
+- The primary source is identified by the type specified in `[MapFrom]` (**position is unrestricted — it need not be the first argument**); all other arguments are matched to secondary sources by type.
+- Properties *not* annotated with `[MapProperty]` are matched by name from the primary source only.
 
-### 执行流程
+### Execution Flow
 
 ```
 Mapper.Compose<OrderDetailDto>(order, customer)
-    → ComposeRuntime 构建
-    → 主源 order 字段映射 → OrderId / OrderNumber
-    → 副源 customer 字段映射 → CustomerName / CustomerPhone
-    → PostMap 回调执行（如有）
-    → 返回合成后的 DTO
+    → ComposeRuntime construction
+    → Primary source 'order' field mapping → OrderId / OrderNumber
+    → Secondary source 'customer' field mapping → CustomerName / CustomerPhone
+    → PostMap callback execution (if present)
+    → Return composed DTO
 ```
 
 ```mermaid
 flowchart TD
-    A[主源 OrderEntity] --> D[ComposeRuntime]
-    B[副源 CustomerEntity] --> D
-    C[副源 ProductEntity] --> D
-    D --> E[主源字段映射]
-    D --> F[副源字段映射]
-    E --> G[合成到目标 DTO]
+    A[Primary Source: OrderEntity] --> D[ComposeRuntime]
+    B[Secondary Source: CustomerEntity] --> D
+    C[Secondary Source: ProductEntity] --> D
+    D --> E[Primary Source Field Mapping]
+    D --> F[Secondary Source Field Mapping]
+    E --> G[Composition into Target DTO]
     F --> G
-    G --> H{有 Action 回调?}
-    H -->|是| I[执行 Action&#40;tgt&#41;]
-    H -->|否| J[跳过]
-    I --> K{有 PostMap?}
+    G --> H{Has Action Callback?}
+    H -->|Yes| I[Execute Action&#40;tgt&#41;]
+    H -->|No| J[Skip]
+    I --> K{Has PostMap?}
     J --> K
-    K -->|是| L[触发 Pipeline PostMap]
-    K -->|否| M[跳过]
-    L --> N[返回合成 DTO]
+    K -->|Yes| L[Trigger Pipeline PostMap]
+    K -->|No| M[Skip]
+    L --> N[Return Composed DTO]
     M --> N
 ```
 
 ---
 
-## 2. 三源合成
+## 2. Three-Source Composition
 
-### 用法
+### Usage
 
-OrderEntity + CustomerEntity + ProductEntity → ReportDto。
+`OrderEntity` + `CustomerEntity` + `ProductEntity` → `ReportDto`.
 
 ```csharp
 [MapFrom(typeof(OrderEntity))]
@@ -108,73 +102,72 @@ public class ReportDto
     [MapProperty(typeof(ProductEntity), nameof(ProductEntity.Price))]
     public decimal ProductPrice { get; set; }
 }
-
 ```
 
-[!code-csharp[Compose 三源合成调用](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+[!code-csharp[Three-source compose invocation](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
 
-**要点**：
+**Key Points**:
 
-- 源对象数量不设上限：`Compose<TTarget>(params object[] sources)`，本文以三源为例
-- 每个 `[MapProperty]` 的泛型参数指明从哪个源取字段
-- 主源与各副源的字段可以混合出现在同一个 DTO 中
-
----
-
-## 3. Compose + Action 回调
-
-### 用法
-
-合成后立即修改目标，无需二次转换。
-
-[!code-csharp[双源合成基础形态](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
-
-**要点**：
-
-- 回调是**第一个参数**：签名 `Compose<TTarget>(Action<TTarget>? action, params object[] sources)`，源对象随其后（写成"源在前、回调在后"无法绑定，lambda 不能隐式转换为 `object`）
-- Action 签名是 `Action<TTarget>`（注意：Compose 没有 TSource 类型参数，回调只接收目标对象）
-- Action 在合成完成后、返回前执行
-- 可以修改任意目标属性，包括主源和副源字段
-- PostMap（Pipeline 注册的）也会在 Compose 末尾执行（通过 `MapPipeline.ExecutePostMapNonGeneric`）
-
-> ⚠️ Compose 回调签名是 `Action<TTarget>`，与 `Mapper.Map` 的 PostMap 回调签名 `Action<TSource, TTarget>` 不同。这是设计约束：Compose 有多个源，无法用单一 TSource 类型参数表示。
+- Number of source objects is unbounded: `Compose<TTarget>(params object[] sources)`. This example uses three sources.
+- Each `[MapProperty]`’s generic argument explicitly specifies which source provides the field.
+- Fields from the primary and secondary sources may coexist freely within the same DTO.
 
 ---
 
-## 4. Compose 列表合成
+## 3. Compose + Action Callback
 
-### 用法
+### Usage
 
-批量合成多个源对象列表：
+Modify the target immediately after composition — no second conversion needed.
 
-[!code-csharp[ComposeList 批量多源合成](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
+[!code-csharp[Basic two-source composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
 
-**要点**：
+**Key Points**:
 
-- `ComposeList<TTarget>(params object[][] sourceGroups)`：外层数组每个元素对应一个 DTO，内层数组是该 DTO 的全部源对象（主源 + 副源）
-- 组间源对象类型与数量应保持一致，否则该组成员缺失的副源字段不被填充；内层数组为空时该元素被跳过，结果条数会少于组数
-- 内部循环调用 `Compose<TTarget>`，每个元素独立合成
-- 另有 `ComposeList<TTarget>(Action<TTarget>? action, params object[][] sourceGroups)` 重载，回调对每个合成后的 DTO 执行（回调同样居首）
+- The callback is the **first parameter**: signature is `Compose<TTarget>(Action<TTarget>? action, params object[] sources)`. Source objects follow it. Writing “sources first, callback last” will fail binding — lambdas cannot be implicitly converted to `object`.
+- Callback signature is `Action<TTarget>` (**note**: `Compose` has no `TSource` type parameter; the callback receives only the target object).
+- The action executes *after* composition completes but *before* returning.
+- It may modify any target property — including those mapped from both primary and secondary sources.
+- Registered `PostMap` callbacks (via the pipeline) also execute at the end of `Compose`, via `MapPipeline.ExecutePostMapNonGeneric`.
 
----
-
-## 5. Compose 与 PostMap 的交互
-
-Compose 执行末尾会触发 Pipeline 注册的 PostMap 回调（如果类型对匹配）：
-
-[!code-csharp[注册 PostMap 后 Compose 末尾触发](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeWithPostMap)]
-
-**要点**：
-
-- Compose 的 PostMap 触发条件：Pipeline 中注册的类型对与 Compose 的主源→目标类型对匹配
-- 执行顺序：主源映射 → 副源映射 → Action 回调 → PostMap（Pipeline）
-- Compose 末尾通过 `MapPipeline.ExecutePostMapNonGeneric` 触发 PostMap
+> ⚠️ The `Compose` callback signature is `Action<TTarget>`, unlike `Mapper.Map`’s `PostMap` signature `Action<TSource, TTarget>`. This is a deliberate design constraint: since `Compose` accepts multiple sources, a single `TSource` type parameter cannot represent them all.
 
 ---
 
-## 5.1 声明跨表子源字段的 DTO 的反向（DTO → Entity）
+## 4. List-Based Composition (`ComposeList`)
 
-声明跨表子源字段的 DTO 同样生成反向扩展方法（与普通 DTO 同构 6 重载），反向只覆盖主源字段：
+### Usage
+
+Batch composition of multiple groups of source objects:
+
+[!code-csharp[Batch multi-source composition with ComposeList](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
+
+**Key Points**:
+
+- `ComposeList<TTarget>(params object[][] sourceGroups)`: each outer array element corresponds to one DTO; its inner array contains *all* source objects for that DTO (primary + secondary sources).
+- All groups should use consistent source types and counts. If a group lacks a required secondary source, corresponding fields remain unfilled. Empty inner arrays cause that DTO to be skipped — resulting count may be less than the number of groups.
+- Internally invokes `Compose<TTarget>` per group — each DTO is composed independently.
+- Overload `ComposeList<TTarget>(Action<TTarget>? action, params object[][] sourceGroups)` is also available: the callback runs once per composed DTO (again, as the first parameter).
+
+---
+
+## 5. Interaction Between Compose and PostMap
+
+At the end of execution, `Compose` triggers registered `PostMap` callbacks (if type-pair matches):
+
+[!code-csharp[PostMap triggered at Compose end after registration](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeWithPostMap)]
+
+**Key Points**:
+
+- `PostMap` is triggered during `Compose` if the registered type pair (primary source → target) matches the current `Compose` operation.
+- Execution order: primary source mapping → secondary source mapping → action callback → `PostMap` (pipeline).
+- `PostMap` is invoked at the end of `Compose` via `MapPipeline.ExecutePostMapNonGeneric`.
+
+---
+
+## 5.1 Reverse Mapping (DTO → Entity) for DTOs Declaring Cross-Table Secondary Source Fields
+
+DTOs declaring cross-table secondary source fields (e.g., via `[MapProperty(typeof(CustomerEntity), ...)]`) generate reverse extension methods (same six overloads as standard DTOs). However, reverse mapping affects *only primary source fields*:
 
 ```csharp
 [MapFrom(typeof(OrderEntity))]
@@ -184,111 +177,110 @@ public class OrderDetailDto
     public int OrderId { get; set; }
 
     [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Name))]
-    public string CustomerName { get; set; } = "";   // 副源字段
+    public string CustomerName { get; set; } = "";   // Secondary source field
 }
-
 ```
 
-[!code-csharp[Compose 反向直调仅写回主源](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L83)]
+[!code-csharp[Compose reverse mapping writes only primary source](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L83)]
 
-**语义边界**：
+**Semantic Boundaries**:
 
-- **反向只覆盖主源字段**：反向扩展只写回 `[MapFrom]` 主源类型的字段（PropertyMappings）；跨表子源字段（ComposeMappings）**不参与反向写回**——子源字段的数据源（子源对象）不在 DTO 上留存引用
-- **XML 注释提示**：生成的反向扩展 XML 注释含"本 DTO 含 N 个子源字段（来自 Xxx），不参与反向写回"说明，IDE 悬停可见
-- **与 Compose 的关系**：`Mapper.Compose` 仅正向合成（多源 → DTO），不做反向；DTO → 主源实体的反向直调是 `[MapFrom]` 统一反向能力，与 Compose 无关
+- **Reverse mapping writes only primary source fields**: reverse extensions write back *only* properties mapped from the `[MapFrom]`-declared primary source type (`PropertyMappings`). Cross-table secondary source fields (`ComposeMappings`) are **excluded from reverse writeback**, because the secondary source objects are not retained as references on the DTO.
+- **XML Documentation Hint**: Generated reverse extension XML comments include a note like “This DTO contains N secondary source fields (from Xxx), which are excluded from reverse writeback”, visible on IDE hover.
+- **Relationship to Compose**: `Mapper.Compose` performs *forward-only* composition (multi-source → DTO); it does *not* support reverse operations. Reverse mapping from DTO → primary entity is handled uniformly by `[MapFrom]`-based reverse capabilities — independent of `Compose`.
 
-> ⚠️ **NCMAP034 联动**：反向写回时，带 `[Mask]` 的属性脱敏值原样写入实体（有损），报 NCMAP034 警示——此类 DTO 的写回主源字段同样适用。
+> ⚠️ **NCMAP034 Integration**: During reverse writeback, properties marked with `[Mask]` have their masked values written *as-is* into the entity (lossy), triggering diagnostic `NCMAP034`. This applies equally to primary source fields in such DTOs.
 
 ---
 
-## 5.2 副源字段上的 [Mask] 与 [MapProperty(IsFromJson = true)]（已生效）
+## 5.2 `[Mask]` and `[MapProperty(IsFromJson = true)]` on Secondary Source Fields (Fully Supported)
 
-副源字段（`[MapProperty(typeof(副源), ...)]` 指向非主源类型的属性）上标注的 per-property 特性在**源生成器生成侧**同样被消费（与主源字段/运行时引擎行为一致）：
+Per-property attributes applied to secondary source fields (i.e., properties marked with `[MapProperty(typeof(SecondarySource), ...)]` targeting non-primary types) are honored **during source generator code generation**, matching behavior for primary source fields and the runtime engine:
 
 ```csharp
 [MapFrom(typeof(OrderEntity))]
 public class OrderDetailDto
 {
     [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Phone))]
-    [Mask(typeof(MaskPhone))]                    // ✅ 副源字段脱敏（生成/运行时双引擎一致）
+    [Mask(typeof(MaskPhone))]                    // ✅ Secondary source masking (consistent across generator & runtime)
     public string CustomerPhone { get; set; } = "";
 
     [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.AddressJson), IsFromJson = true)]
-    public AddressDto CustomerAddress { get; set; } = new();   // ✅ JSON 反序列化（string → 对象）
+    public AddressDto CustomerAddress { get; set; } = new();   // ✅ JSON deserialization (string ↔ object)
 }
 ```
 
-**行为说明**：
+**Behavior Details**:
 
-- **[Mask] 脱敏**：Compose 合成时副源字段经脱敏后写入 DTO（`__mask_X.Mask(src.Field)` 形态，与主源字段同构）；`[Convert]` 与 `[Mask]` 共存时**先转换后脱敏**（转换输出作为脱敏输入）
-- **[MapProperty(IsFromJson = true)]**：副源字段按 JSON 转换处理（string ↔ 对象互转，与主源字段同构）；源/目标含非 string 值类型时该字段被丢弃（与主源值类型守卫一致）
-- **校验**：无效的副源 `[Mask]`（目标非 string → NCMAP015；类型未实现 `IMask` → NCMAP014）在编译期报既有诊断
-- **null 语义**：`[Mask]` 包装为直包（无 null 守卫）——`Mask(null)` 按脱敏器实现处理（如 `MaskPhone` 返回 `""`），与运行时引擎及主源字段行为一致；纯 `[Convert]`（无 [Mask]）副源字段维持既有 N-1 语义（转换输出 null → 不写叶）
+- **`[Mask]` Masking**: During `Compose`, secondary source fields are masked before being written to the DTO (e.g., `__mask_X.Mask(src.Field)`), identical in structure to primary source masking. When `[Convert]` and `[Mask]` coexist, **conversion occurs before masking**, i.e., masking input is the converted value.
+- **`[MapProperty(IsFromJson = true)]`**: Secondary source fields undergo JSON serialization/deserialization (string ↔ object), consistent with primary source behavior. If either source or target is a non-string value type, the field is discarded (matching primary source value-type guard behavior).
+- **Validation**: Invalid secondary source `[Mask]` usage (e.g., target not `string` → `NCMAP015`; mask type not implementing `IMask` → `NCMAP014`) emits existing diagnostics at compile time.
+- **`null` Semantics**: `[Mask]` is wrapped without null guards — `Mask(null)` is passed directly to the masker implementation (e.g., `MaskPhone` returns `""`), matching runtime engine and primary source behavior. Pure `[Convert]` (without `[Mask]`) on secondary source fields retains the existing N-1 semantics (a `null` conversion result → leaf is not written).
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：副源字段未标注 [MapProperty]
+### Misuse 1: Secondary Source Field Missing `[MapProperty]`
 
 ```csharp
-// ❌ 误用：副源字段如果没有 [MapProperty]，不会从副源匹配
-// CustomerName 没有标注 [MapProperty(typeof(CustomerEntity), ...)]
-// 结果：CustomerName = null（主源 OrderEntity 没有同名属性）
+// ❌ Incorrect: Without [MapProperty], secondary source fields won’t be matched
+// CustomerName lacks [MapProperty(typeof(CustomerEntity), ...)]
+// Result: CustomerName = null (no matching property named 'CustomerName' in primary source OrderEntity)
 
-// ✅ 正确：副源字段必须用 [MapProperty] 显式声明
+// ✅ Correct: Secondary source fields must be explicitly declared with [MapProperty]
 [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Name))]
 public string CustomerName { get; set; } = "";
 ```
 
-### 误用 2：混淆主源与副源
+### Misuse 2: Confusing Primary and Secondary Sources
 
 ```csharp
-// ❌ 误用：[MapFrom] 只能标注一个主源
-// 如果有多个 [MapProperty] 指向不同源类型，它们都是副源
-[MapFrom(typeof(OrderEntity))]  // 主源
+// ❌ Incorrect: [MapFrom] declares *exactly one* primary source
+// Multiple [MapProperty] attributes pointing to different types are *all* secondary sources
+[MapFrom(typeof(OrderEntity))]  // Primary source
 public class OrderDetailDto
 {
-    [MapProperty(typeof(CustomerEntity), ...)]  // 副源 1
+    [MapProperty(typeof(CustomerEntity), ...)]  // Secondary source #1
     public string CustomerName { get; set; }
 
-    [MapProperty(typeof(ProductEntity), ...)]   // 副源 2
+    [MapProperty(typeof(ProductEntity), ...)]   // Secondary source #2
     public string ProductName { get; set; }
 }
 
-// ✅ 正确：一个 [MapFrom] 声明主源，多个 [MapProperty] 指向副源
+// ✅ Correct: One [MapFrom] declares the primary source; multiple [MapProperty] attributes declare secondary sources
 ```
 
-### 误用 3：Compose 回调签名错误
+### Misuse 3: Incorrect `Compose` Callback Signature
 
 ```csharp
-// ❌ 误用：Compose 回调期望接收 source 参数
+// ❌ Misuse: The `Compose` callback expects only the `source` parameter.
 var dto = Mapper.Compose<OrderDetailDto>((src, tgt) =>
-//                                        ↑  编译错误：Compose 回调是 Action<TTarget>
+//                                        ↑ Compilation error: `Compose` callbacks are `Action<TTarget>`
 {
     tgt.CustomerName = $"[VIP] {src.Name}";
 }, order, customer);
 
-// ✅ 正确：Compose 回调只接收 target（Action<TTarget>），且回调是第一个参数
+// ✅ Correct: The `Compose` callback receives only the `target` (`Action<TTarget>`), and the callback is the first argument.
 var dto = Mapper.Compose<OrderDetailDto>((tgt) =>
 {
-    tgt.CustomerName = $"[VIP] {tgt.CustomerName}";  // 使用已合成的 target 值
+    tgt.CustomerName = $"[VIP] {tgt.CustomerName}";  // Use the already-composed `target` value.
 }, order, customer);
 ```
 
-> 如果回调中需要访问原始 source 数据，应在 Compose 调用前通过局部变量捕获，而非依赖回调参数。
+> If you need access to the original `source` data inside the callback, capture it in a local variable *before* calling `Compose`, rather than relying on callback parameters.
 
-### 误用 4：把 ComposeList 当成"两个平行列表按索引配对"
+### Misuse 4: Treating `ComposeList` as “Pairing Two Parallel Lists by Index”
 
 ```csharp
-// ❌ 误用：传入两个列表，被解释为"两组、每组一个源数组"，不是按索引配对
+// ❌ Misuse: Passing two separate lists is interpreted as “two source groups, each containing one full array” — not index-wise pairing.
 var orders = new[] { order1, order2 };
 var customers = new[] { customer1, customer2 };
 var dtos = Mapper.ComposeList<OrderDetailDto>(orders, customers);
-// 实际得到 2 个 DTO：第 0 组源 = orders 整个数组，第 1 组源 = customers 整个数组，
-// 源组合不是期望的 (order1, customer1)、(order2, customer2)
+// Actually produces 2 DTOs: Group 0 source = entire `orders` array; Group 1 source = entire `customers` array.
+// Source grouping is *not* the expected `(order1, customer1)`, `(order2, customer2)`.
 
-// ✅ 正确：传"数组的数组"，每个内层数组给出该 DTO 的全部源
+// ✅ Correct: Pass an “array of arrays”, where each inner array provides *all sources* for that DTO.
 var sourceGroups = new[]
 {
     new object[] { orders[0], customers[0] },
@@ -300,69 +292,62 @@ var dtos = Mapper.ComposeList<OrderDetailDto>(sourceGroups);
 
 ---
 
-## 6. AOT 回退行为（NativeAOT 部署须知）
+## 6. AOT Fallback Behavior (Important for NativeAOT Deployment)
 
->Compose 列表映射在 Pipeline 启用时降级到运行时
-> `Mapper.MapList`（为逐元素触发 PostMap），触发 IL2026/IL3050 警告
-> （已由生成代码中的精确 `#pragma` 抑制并附原因注释）。
-> 本节说明 AOT 下触发降级时的**实际行为**与规避方式。
+> List-based `Compose` mapping falls back to runtime `Mapper.MapList` when the Pipeline is enabled—  
+> triggering `PostMap` per element (hence IL2026/IL3050 warnings).  
+> These warnings are already suppressed in generated code via precise `#pragma` directives with explanatory comments.  
+> This section describes the **actual behavior** when this fallback occurs under AOT—and how to avoid it.
 
-### 6.1 P1：Pipeline 启用时的列表降级（语义必需）
+### 6.1 P1: List Fallback When Pipeline Is Enabled (Semantically Required)
 
-Compose 列表映射（`MapTo...List`）在 `MapPipeline.IsPipelineEnabled` 时降级到运行时
-`Mapper.MapList`——因为**逐元素触发 PostMap 是 Pipeline 的语义要求**，生成代码无法
-静态内联该行为，此降级**不可规避**。
+List-based `Compose` mapping (`MapTo...List`) falls back to runtime `Mapper.MapList` when `MapPipeline.IsPipelineEnabled` is `true`—because **triggering `PostMap` per element is a semantic requirement of the Pipeline**, and generated code cannot statically inline this behavior. This fallback is **unavoidable**.
 
-- **AOT 下行为**：降级路径调用运行时反射，`RequiresUnreferencedCode`/`RequiresDynamicCode`
-  警告已被抑制——但运行时反射在裁剪/AOT 下可能失败（`Mapper.MapList` 的表达式树编译
-  或反射扫描不可用）。
-- **规避方式**：
-  - **未启用 Pipeline**：列表映射走生成代码路径（零反射），AOT 安全；
-  - **必须启用 Pipeline**：为元素类型标注 `[MapFrom]` 使元素映射走源生成路径，
-    `Mapper.MapList` 内部命中 `RegisterGeneratedList` 委托（层 1）而**避免表达式树编译**
-    ——仅列表装配本身在运行时完成，元素映射仍为编译时代码。
+- **Behavior under AOT**: The fallback path uses runtime reflection. Although `RequiresUnreferencedCode`/`RequiresDynamicCode` warnings are suppressed, runtime reflection may fail under trimming/AOT (e.g., expression tree compilation or reflection-based scanning used by `Mapper.MapList` may be unavailable).
+- **Mitigation strategies**:
+  - **Pipeline disabled**: List mapping uses generated code (zero reflection) → AOT-safe.
+  - **Pipeline required**: Annotate the element type with `[MapFrom]` so element-level mapping uses source-generated code. Internally, `Mapper.MapList` then hits the `RegisterGeneratedList` delegate (Layer 1), **bypassing expression tree compilation**—only list assembly runs at runtime; element mapping remains compile-time code.
 
-### 6.2 单对象与更新映射的 AOT 行为
+### 6.2 AOT Behavior for Single-Object and Update Mapping
 
-单对象 `MapTo...`（含 Action 重载）与更新 `MapTo...(dst)` 在 Pipeline 启用时**不降级**
-（`RunPostMap` 在生成代码内联调用），始终走源生成路径——AOT 安全，无需额外处理。
+Single-object `MapTo...` (including `Action` overloads) and update-style `MapTo...(dst)` **do not fall back** when the Pipeline is enabled (`RunPostMap` is inlined directly into generated code). They always use source-generated paths—making them AOT-safe with no additional handling required.
 
 ---
 
-## 小结
+## Summary
 
-| 能力 | API | 特性 |
+| Capability | API | Feature |
 |---|---|---|
-| 双源合成 | `Mapper.Compose<T>(primary, secondary)` | 主源 + 1 副源 |
-| 三源合成 | `Mapper.Compose<T>(p, s1, s2)` | 主源 + 2 副源 |
-| 源对象数量 | `Mapper.Compose<T>(params object[] sources)` | 不设上限，本文示例至三源 |
-| 回调 | `Mapper.Compose<T>(Action<TTarget>, sources...)` | 合成后修改目标（回调居首） |
-| 列表合成 | `Mapper.ComposeList<T>(sourceGroups)` | `object[][]`，每组对应一个 DTO |
-| PostMap 交互 | Pipeline 注册的 PostMap 自动触发 | 类型对匹配时触发 |
+| Dual-source composition | `Mapper.Compose<T>(primary, secondary)` | Primary source + 1 secondary source |
+| Triple-source composition | `Mapper.Compose<T>(p, s1, s2)` | Primary source + 2 secondary sources |
+| Arbitrary source count | `Mapper.Compose<T>(params object[] sources)` | No upper limit; examples in this doc show up to three sources |
+| Callback customization | `Mapper.Compose<T>(Action<TTarget>, sources...)` | Modify target *after* composition (callback is first argument) |
+| List composition | `Mapper.ComposeList<T>(sourceGroups)` | `object[][]`; each inner array supplies all sources for one DTO |
+| `PostMap` interaction | Automatically triggered for registered `PostMap` handlers in Pipeline | Triggered when type pair matches |
 
 ---
 
-## 配套示例
+## Companion Examples
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 301
 ```
 
-核心示例源码（单点同源，`dotnet run --scenario` 可运行验证）：
+Core example source (single-point same-source; runnable via `dotnet run --scenario`):
 
-[!code-csharp[基础合成](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+[!code-csharp[Basic Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
 
-[!code-csharp[基础合成 · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+[!code-csharp[Basic Composition · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
 
-[!code-csharp[基础合成 · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+[!code-csharp[Basic Composition · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
 
-代码见 `samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs`，涵盖双源合成、三源合成、带回调合成、列表合成四个子场景。
+Full source lives in `samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs`, covering four sub-scenarios: dual-source composition, triple-source composition, composition with callback, and list composition.
 
 ---
 
-## 进一步阅读
+## Further Reading
 
-- 相关篇目：[declarative/basics](../declarative/basics.md) · [映射规则（语义）](../../explanation/semantics/mapping-rules.md) · [fluent/basics](../fluent/basics.md) · [infrastructure/pipeline](../infrastructure/pipeline.md)
-- 技术文档深挖：[多源合成 Compose](../../explanation/compose.md)（原技术文档 §10）
-- Compose 源码：`src/NCMapper/Mapper.Compose.cs`
+- Related topics: [declarative/basics](../declarative/basics.md) · [Mapping Rules (Semantics)](../../explanation/semantics/mapping-rules.md) · [fluent/basics](../fluent/basics.md) · [infrastructure/pipeline](../infrastructure/pipeline.md)
+- Deep technical documentation: [Multi-Source Composition (`Compose`)](../../explanation/compose.md) (original technical spec §10)
+- `Compose` source code: `src/NCMapper/Mapper.Compose.cs`

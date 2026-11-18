@@ -1,39 +1,40 @@
-<!-- 来源：NCMapper 主技术文档 §11.3-11.4 EF Core 与 Dapper 扩展包 -->
-### 11.3 NCMapper.EFCore 扩展包
+<!-- Source: NCMapper Main Technical Documentation §11.3–11.4 EF Core and Dapper Extension Packages -->
 
-#### 安装与引用
+### 11.3 NCMapper.EFCore Extension Package
+
+#### Installation and Reference
 
 ```xml
 <PackageReference Include="NCMapper.EFCore" />
 ```
 
-#### 用法
+#### Usage
 
-各终端的可运行版本（`using NCMapper;` + `NCMapper.EFCore` 扩展；演示条件按样本数据设定）：
+Runnable versions for each terminal (`using NCMapper;` + `NCMapper.EFCore` extensions; sample conditions based on sample data):
 
-[!code-csharp[列表投影 ToList](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto)]
-[!code-csharp[单条投影 First](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
-[!code-csharp[多表投影——在 AsDto() 之前用 Include 加载导航属性](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_NestedCrossTable)]
-[!code-csharp[异步终端巡览：ToListAsync 与 ToPagedListAsync](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_EFAsyncTerminals)]
+[!code-csharp[List projection ToList](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto)]
+[!code-csharp[Single-item projection First](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
+[!code-csharp[Multi-table projection — load navigation properties via `Include()` before `AsDto()`](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_NestedCrossTable)]
+[!code-csharp[Async terminal overview: `ToListAsync` and `ToPagedListAsync`](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_EFAsyncTerminals)]
 
-EF Core 多表场景通过 `Include()` 在 `AsDto()` 之前加载导航属性，降级路径由 `MapList` 自动处理嵌套导航属性映射。终端方法与 FreeSql 包对称，并额外提供 `ToLookup` 与 `ToChunkDtoAsync`：
+In EF Core multi-table scenarios, navigation properties are loaded via `Include()` *before* `AsDto()`. The fallback path automatically handles nested navigation property mapping via `MapList`. Terminal methods mirror those in the FreeSql package and additionally provide `ToLookup` and `ToChunkDtoAsync`:
 
-| 方法                                                                                       | 说明                     |
-| ---------------------------------------------------------------------------------------- | ---------------------- |
-| `ToList<TTarget>()` / `ToListAsync<TTarget>(ct)`                                         | 列表 / 异步列表映射            |
-| `First<TTarget>()` / `FirstAsync<TTarget>(ct)`                                           | 单条 / 异步单条映射            |
-| `Single<TTarget>()` / `SingleAsync<TTarget>(ct)`                                         | 恰好一条 / 异步恰好一条映射（零条或多条抛异常） |
-| `ToPagedList<TTarget>(page, pageSize)` / `ToPagedListAsync<TTarget>(page, pageSize, ct)` | 分页 / 异步分页              |
-| `ToChunkDto<TTarget>(size, done)` / `ToChunkDtoAsync<TTarget>(size, done, ct)`           | 分块 / 异步分块（回调内为已映射 DTO） |
-| `ToDictionary<TTarget>(keySelector)` / `ToDictionaryAsync<TTarget>(keySelector, ct)`     | 字典 / 异步字典投影            |
-| `ToLookup<TTarget>(keySelector)`                                                         | 查找（`ILookup`）投影        |
+| Method                                                                                       | Description                                      |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `ToList<TTarget>()` / `ToListAsync<TTarget>(ct)`                                         | List / async list mapping                        |
+| `First<TTarget>()` / `FirstAsync<TTarget>(ct)`                                           | Single-item / async single-item mapping          |
+| `Single<TTarget>()` / `SingleAsync<TTarget>(ct)`                                         | Exactly-one / async exactly-one mapping (throws `InvalidOperationException` if zero or multiple items) |
+| `ToPagedList<TTarget>(page, pageSize)` / `ToPagedListAsync<TTarget>(page, pageSize, ct)` | Paged / async paged mapping                      |
+| `ToChunkDto<TTarget>(size, done)` / `ToChunkDtoAsync<TTarget>(size, done, ct)`         | Chunked / async chunked mapping (callback receives already-mapped DTOs) |
+| `ToDictionary<TTarget>(keySelector)` / `ToDictionaryAsync<TTarget>(keySelector, ct)`     | Dictionary / async dictionary projection         |
+| `ToLookup<TTarget>(keySelector)`                                                         | Lookup (`ILookup`) projection                    |
 
-> **`Single` / `SingleAsync` 异常消息**：零条或多条记录时抛 `InvalidOperationException`，消息取自本库错误资源、**含目标 DTO 类型名**，并随当前 UI 区域性在中英文之间切换；与 FreeSql 包**同场景同口径**（两侧消息文本一致）。
+> **`Single` / `SingleAsync` Exception Messages**: Throws `InvalidOperationException` when zero or multiple records are found. Error messages are sourced from this library’s error resources, **include the target DTO type name**, and switch between Chinese and English based on the current UI culture; behavior is **identical to the FreeSql package** (message text matches exactly across both packages).
 
-**代码示例：**
+**Code Example:**
 
 ```csharp
-// ToChunkDtoAsync — 流式分批处理大结果集
+// ToChunkDtoAsync — streaming large result sets in batches
 await dbContext.Orders
     .Where(o => o.IsActive)
     .AsDto()
@@ -44,51 +45,51 @@ await dbContext.Orders
     });
 ```
 
-前三项的可运行版本：
+Runnable versions of the first three methods:
 
-[!code-csharp[SingleAsync 恰好一条（异步）](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableSingle)]
-[!code-csharp[ToLookup 按键分组构建 ILookup](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_ToLookup)]
-[!code-csharp[ToDictionaryAsync 按键构建字典（异步）](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_ToDictionaryAsync)]
+[!code-csharp[SingleAsync — exactly one (async)](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableSingle)]
+[!code-csharp[ToLookup — build ILookup by key](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_ToLookup)]
+[!code-csharp[ToDictionaryAsync — build dictionary by key (async)](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_ToDictionaryAsync)]
 
-#### AsNoTracking 默认行为
+#### Default `AsNoTracking` Behavior
 
-EFCore 扩展包**默认对所有查询追加 `AsNoTracking()`**，投影和降级路径均不产生变更跟踪实体。这减少了 DbContext 内存开销，符合"只读查询"的使用场景。
+The EFCore extension package **automatically appends `AsNoTracking()` to all queries by default**, ensuring that neither projection nor fallback paths produce change-tracked entities. This reduces `DbContext` memory overhead and aligns with typical "read-only query" usage patterns.
 
-默认不跟踪与显式 `AsTracking` 对照的可运行版本（ChangeTracker 形态差异见集成测试 `AsTracking_Explicit_Keeps_Tracking`）：
+Runnable version comparing default non-tracking behavior versus explicit `AsTracking` (see integration test `AsTracking_Explicit_Keeps_Tracking` for `ChangeTracker` state differences):
 
-[!code-csharp[默认查询不跟踪 + 显式 AsTracking 对照](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_AsTrackingExplicit)]
+[!code-csharp[Default non-tracking query vs explicit AsTracking](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_AsTrackingExplicit)]
 
-**全局关闭 AsNoTracking**：
+**Globally disable `AsNoTracking`:**
 
 ```csharp
 NCMapperOptions.EFCoreProjectionAsNoTrackingDefault = false;
 ```
 
-#### 不兼容场景及替代写法
+#### Incompatible Scenarios and Alternatives
 
-| 场景                       | 原因                                                                      | 替代写法                                                |
-| ------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------- |
-| `GroupBy` 后 AsDto        | **编译错误**（`[Obsolete(error:true)]`） — 返回 `IQueryable<IGrouping<>>` 非单条实体 | **推荐**：EF Core 原生 `Select` 聚合（SQL 侧 GROUP BY）；**不推荐**：先 `.AsDto().ToList()` 再内存 GroupBy（全量物化，性能损失大） |
-| `AsEnumerable()` 后 AsDto | **编译错误**（`[Obsolete(error:true)]`） — 已脱离 IQueryable 域                   | 使用 `Mapper.MapList<TSource, TTarget>(items)`        |
-| `ToList()` 后 AsDto       | 同上 — 结果为 `List<T>` 非 `IQueryable<T>`                                    | 数据已加载到内存，直接用 `Mapper.MapList`                       |
+| Scenario                     | Reason                                                                 | Alternative                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GroupBy` followed by `AsDto` | **Compilation error** (`[Obsolete(error:true)]`) — returns `IQueryable<IGrouping<>>`, not a single-entity type | **Recommended**: Native EF Core `Select` aggregations (SQL-side `GROUP BY`); **Not recommended**: `.AsDto().ToList()` then in-memory `GroupBy` (full materialization, high performance cost) |
+| `AsEnumerable()` followed by `AsDto` | **Compilation error** (`[Obsolete(error:true)]`) — already outside `IQueryable` domain | Use `Mapper.MapList<TSource, TTarget>(items)`                             |
+| `ToList()` followed by `AsDto` | Same as above — result is `List<T>`, not `IQueryable<T>`                | Data is already in memory; use `Mapper.MapList` directly                   |
 
-### 11.4 NCMapper.Dapper 扩展包
+### 11.4 NCMapper.Dapper Extension Package
 
-#### 安装与引用
+#### Installation and Reference
 
 ```xml
 <PackageReference Include="NCMapper.Dapper" />
 ```
 
-#### 用法
+#### Usage
 
-Dapper 包以 `AsDto<TSource>()` 为**唯一入口**，返回 `DapperDtoSelector<TSource>`，所有查询与终端方法均经此选择器调用。内部通过 Dapper 原生 `Query<TSource>` 查询源实体，再经 `Mapper.MapList` 走**完整 NCMapper 管道**：`[MapProperty]` 列名映射 → `[Convert]` 值转换 → `[Mask]` 脱敏 → Pipeline PostMap，全部特性永远生效（无"投影路径"与"降级路径"之分，始终为内存映射全管道）。
+The Dapper package exposes `AsDto<TSource>()` as its **sole entry point**, returning a `DapperDtoSelector<TSource>`. All query and terminal methods are invoked through this selector. Internally, it uses Dapper’s native `Query<TSource>` to fetch source entities, then applies the **full NCMapper pipeline** via `Mapper.MapList`: `[MapProperty]` column-name mapping → `[Convert]` value conversion → `[Mask]` data masking → Pipeline `PostMap`. All features remain active at all times — there is no distinction between “projection” and “fallback” paths; mapping always occurs in-memory using the complete pipeline.
 
 ```csharp
 using NCMapper;
 using NCMapper.Dapper;
 
-// DTO 标注
+// DTO annotations
 [MapFrom(typeof(OrderEntity))]
 public class OrderDetailDto
 {
@@ -104,77 +105,77 @@ public class OrderDetailDto
     public string Phone { get; set; }
 }
 
-// 所有终端方法通过 AsDto<TSource>() 入口链式调用
+// All terminal methods are chained from the AsDto<TSource>() entry point
 using var connection = new SqlConnection(connectionString);
 ```
 
-三项的可运行版本（链形态一致，演示类型对与条件按样本数据设定）：
+Runnable versions of three common scenarios (consistent fluent chain structure; types and conditions based on sample data):
 
-[!code-csharp[列表查询 Query](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
-[!code-csharp[分页查询 ToPagedList（SQL 级分页，方言自动检测）](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced)]
-[!code-csharp[指定方言 AsDto(dialect) 入口](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_PagedWithDialect)]
+[!code-csharp[Query — list projection](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
+[!code-csharp[ToPagedList — SQL-level pagination (dialect auto-detected)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced)]
+[!code-csharp[AsDto(dialect) — specify dialect at entry point](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_PagedWithDialect)]
 
-> **管道行为声明**：所有终端方法永远走 `Mapper.MapList` 完整管道。Mask / Convert / Pipeline 在所有路径全部生效，无需也不能"注册"或"选择路径"。
+> **Pipeline Behavior Declaration**: All terminal methods always invoke `Mapper.MapList` and thus execute the full NCMapper pipeline. `Mask`, `Convert`, and Pipeline `PostMap` apply uniformly across all paths — no registration or path selection is required or supported.
 
-#### 可用终端方法
+#### Available Terminal Methods
 
-`DapperDtoSelector<TSource>` 提供的全部公共方法如下。除 `Query` / `QueryAsync` 外，所有终端方法内部均查询源实体后经 `Mapper.MapList` 映射——即始终走完整 NCMapper 管道。
+The following public methods are exposed by `DapperDtoSelector<TSource>`. Except for `Query` / `QueryAsync`, all terminal methods internally execute the source query first, then map results via `Mapper.MapList` — i.e., they always follow the full NCMapper pipeline.
 
-| 方法系列 | 同步 | 异步 | 说明 |
-| -------- | ---- | ---- | ---- |
-| **Query** | `Query<TDto>(sql, param?)` | `QueryAsync<TDto>(sql, param?, ct?)` | 查询实体列表 → MapList 映射为 DTO 列表 |
-| **Query（CommandDefinition）** | `Query<TDto>(CommandDefinition)` | `QueryAsync<TDto>(CommandDefinition)` | 通过 CommandDefinition 传递 CancellationToken 等全部参数 |
-| **QueryFirst** | `QueryFirst<TDto>(sql, param?)` | `QueryFirstAsync<TDto>(sql, param?, ct?)` | 返回第一条记录映射为 DTO（无记录时抛异常） |
-| **QueryFirstOrDefault** | `QueryFirstOrDefault<TDto>(sql, param?)` | `QueryFirstOrDefaultAsync<TDto>(sql, param?, ct?)` | 返回第一条记录映射为 DTO（无记录时返回 `default`） |
-| **QuerySingle** | `QuerySingle<TDto>(sql, param?)` | `QuerySingleAsync<TDto>(sql, param?, ct?)` | 返回**恰好一条**记录映射为 DTO（零或多条记录抛异常） |
-| **QuerySingleOrDefault** | `QuerySingleOrDefault<TDto>(sql, param?)` | `QuerySingleOrDefaultAsync<TDto>(sql, param?, ct?)` | 返回恰好一条记录映射为 DTO（零条返回 `default`，多条抛异常） |
-| **ToPagedList** | `ToPagedList<TDto>(sql, param?, page, pageSize)` | `ToPagedListAsync<TDto>(sql, param?, page, pageSize, ct?)` | SQL 级分页（先 Count 后分页），返回 `PagedList<TDto>` |
-| **ToDictionary** | `ToDictionary<TKey,TDto>(sql, param?, keySelector)` | `ToDictionaryAsync<TKey,TDto>(sql, param?, keySelector, ct?)` | 按 `keySelector` 分组构建 `Dictionary<TKey, TDto>` |
-| **ToLookup** | `ToLookup<TKey,TDto>(sql, param?, keySelector)` | `ToLookupAsync<TKey,TDto>(sql, param?, keySelector, ct?)` | 按 `keySelector` 分组构建 `ILookup<TKey, TDto>` |
-| **ToChunkDto** | `ToChunkDto<TDto>(sql, param?, size, done)` | `ToChunkDtoAsync<TDto>(sql, param?, size, done, ct?)` | 分块查询 + 回调，每批映射为 DTO，适合大结果集分批处理 |
-| **QueryUnbufferedAsync** | — | `QueryUnbufferedAsync<TDto>(sql, param?, ct?)` | 异步流式枚举（`IAsyncEnumerable<TDto>`），适合逐条处理超大结果集 |
-| **ToTreeList** | `ToTreeList<TDto>(sql, param?)` | `ToTreeListAsync<TDto>(sql, param?, ct?)` | 树形结构映射，DTO 的 `Id`/`ParentId` 字段名可通过 `[MapTree]` 自定义 |
-| **QueryMultiple（2 结果集）** | `QueryMultiple<TDto1,TDto2>(sql, param?)` | — | 多结果集查询，返回 `ValueTuple<List<TDto1>, List<TDto2>>` |
-| **QueryMultiple（3 结果集）** | `QueryMultiple<TDto1,TDto2,TDto3>(sql, param?)` | — | 三结果集查询，返回 `ValueTuple<List<TDto1>, List<TDto2>, List<TDto3>>` |
+| Method Family | Synchronous | Asynchronous | Description |
+| -------------- | ----------- | ------------ | ----------- |
+| **Query** | `Query<TDto>(sql, param?)` | `QueryAsync<TDto>(sql, param?, ct?)` | Query entity list → map to `List<TDto>` via `MapList` |
+| **Query (CommandDefinition)** | `Query<TDto>(CommandDefinition)` | `QueryAsync<TDto>(CommandDefinition)` | Pass full parameters (e.g., `CancellationToken`) via `CommandDefinition` |
+| **QueryFirst** | `QueryFirst<TDto>(sql, param?)` | `QueryFirstAsync<TDto>(sql, param?, ct?)` | Return first record mapped to `TDto` (throws exception if no records) |
+| **QueryFirstOrDefault** | `QueryFirstOrDefault<TDto>(sql, param?)` | `QueryFirstOrDefaultAsync<TDto>(sql, param?, ct?)` | Return first record mapped to `TDto` (returns `default` if no records) |
+| **QuerySingle** | `QuerySingle<TDto>(sql, param?)` | `QuerySingleAsync<TDto>(sql, param?, ct?)` | Return **exactly one** record mapped to `TDto` (throws exception if zero or multiple records) |
+| **QuerySingleOrDefault** | `QuerySingleOrDefault<TDto>(sql, param?)` | `QuerySingleOrDefaultAsync<TDto>(sql, param?, ct?)` | Return exactly one record mapped to `TDto` (returns `default` if zero records; throws exception if multiple) |
+| **ToPagedList** | `ToPagedList<TDto>(sql, param?, page, pageSize)` | `ToPagedListAsync<TDto>(sql, param?, page, pageSize, ct?)` | SQL-level pagination (first `COUNT`, then `OFFSET`/`FETCH`), returns `PagedList<TDto>` |
+| **ToDictionary** | `ToDictionary<TKey,TDto>(sql, param?, keySelector)` | `ToDictionaryAsync<TKey,TDto>(sql, param?, keySelector, ct?)` | Build `Dictionary<TKey, TDto>` grouped by `keySelector` |
+| **ToLookup** | `ToLookup<TKey,TDto>(sql, param?, keySelector)` | `ToLookupAsync<TKey,TDto>(sql, param?, keySelector, ct?)` | Build `ILookup<TKey, TDto>` grouped by `keySelector` |
+| **ToChunkDto** | `ToChunkDto<TDto>(sql, param?, size, done)` | `ToChunkDtoAsync<TDto>(sql, param?, size, done, ct?)` | Chunked query + callback; each batch is mapped to `TDto`, suitable for batch processing large result sets |
+| **QueryUnbufferedAsync** | — | `QueryUnbufferedAsync<TDto>(sql, param?, ct?)` | Async streaming enumeration (`IAsyncEnumerable<TDto>`), ideal for row-by-row processing of extremely large result sets |
+| **ToTreeList** | `ToTreeList<TDto>(sql, param?)` | `ToTreeListAsync<TDto>(sql, param?, ct?)` | Hierarchical tree mapping; `Id`/`ParentId` field names customizable via `[MapTree]` |
+| **QueryMultiple (2 result sets)** | `QueryMultiple<TDto1,TDto2>(sql, param?)` | — | Multi-result-set query; returns `ValueTuple<List<TDto1>, List<TDto2>>` |
+| **QueryMultiple (3 result sets)** | `QueryMultiple<TDto1,TDto2,TDto3>(sql, param?)` | — | Three-result-set query; returns `ValueTuple<List<TDto1>, List<TDto2>, List<TDto3>>` |
 
-> **QueryFirst vs QuerySingle 语义差异**：`QueryFirst` 取第一条（零条抛异常），`QuerySingle` 要求恰好一条（零条或多条均抛异常）。后者适合按主键查询、唯一约束查询等确定性场景。
+> **Semantic Difference: `QueryFirst` vs `QuerySingle`**: `QueryFirst` returns the first record (throws exception if none exists); `QuerySingle` requires *exactly one* record (throws exception if zero *or* multiple exist). The latter is appropriate for primary-key lookups, unique-constraint queries, and other deterministic scenarios.
 
-#### QuerySingle 系列
+#### QuerySingle Series
 
-在按主键或唯一约束查询且期望恰好一条记录时使用：
+Use these methods when querying by primary key or unique constraint and expecting exactly one record:
 
-确保恰好一条（零条或多条均抛异常）——
+Ensures exactly one result (throws an exception for zero or multiple results):
 
-[!code-csharp[QuerySingle 可运行版本（按主键恰好一条）](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingle)]
+[!code-csharp[QuerySingle runnable version (exactly one result by primary key)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingle)]
 
-允许零条，多条抛异常——
+Allows zero results; throws an exception for multiple results:
 
-[!code-csharp[QuerySingleOrDefault 可运行版本（恰好一条或 null）](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingleOrDefault)]
+[!code-csharp[QuerySingleOrDefault runnable version (exactly one result or null)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingleOrDefault)]
 
-#### QueryUnbufferedAsync 流式枚举
+#### QueryUnbufferedAsync — Streaming Enumeration
 
-适合千万级结果集的逐条处理，避免一次性加载全量到内存：
+Suitable for processing large result sets (e.g., millions of rows) row-by-row, avoiding full in-memory materialization:
 
-[!code-csharp[QueryUnbufferedAsync 异步流式枚举可运行版本（语义同 QueryUnbuffered，仅入参 SQL 不同）](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryUnbufferedAsync)]
+[!code-csharp[QueryUnbufferedAsync async streaming enumeration runnable version (semantically identical to QueryUnbuffered; only the SQL parameter differs)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryUnbufferedAsync)]
 
-#### QueryMultiple 多结果集
+#### QueryMultiple — Multiple Result Sets
 
-一次 SQL 返回多组结果集，每组独立映射为对应 DTO 列表：
+Executes a single SQL statement returning multiple result sets, each mapped independently to its corresponding DTO list:
 
-两结果集（双泛型重载）——
+Two result sets (two-type generic overload):
 
-[!code-csharp[QueryMultiple 两结果集可运行版本](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple)]
+[!code-csharp[QueryMultiple two-result-set runnable version](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple)]
 
-三结果集（三泛型重载）——
+Three result sets (three-type generic overload):
 
-[!code-csharp[QueryMultiple 三结果集可运行版本](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple3)]
+[!code-csharp[QueryMultiple three-result-set runnable version](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple3)]
 
-#### ToTreeList 树形结构
+#### ToTreeList — Hierarchical Tree Construction
 
-查询扁平列表后按 `Id`/`ParentId` 关系构建树。DTO 的字段名默认为 `Id` / `ParentId`，非默认字段名通过 `[MapTree]` 特性自定义（详见 [§5 特性系统](../reference/features.md) 的 [MapTree] 小节）：
+Converts a flat list into a hierarchical tree structure based on `Id`/`ParentId` relationships. By default, DTO properties are expected to be named `Id` and `ParentId`. Non-default property names can be specified using the `[MapTree]` attribute (see the `[MapTree]` subsection under [§5 Attribute System](../reference/features.md)):
 
 ```csharp
-// 自定义字段名的树形 DTO
+// Tree-shaped DTO with custom property names
 [MapTree("NodeId", "ParentNodeId")]
 public class CategoryDto
 {
@@ -185,35 +186,35 @@ public class CategoryDto
 }
 ```
 
-[!code-csharp[ToTreeList 树形投影可运行版本（消费上方 CategoryDto 形态）](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
+[!code-csharp[ToTreeList hierarchical projection runnable version (consumes the CategoryDto type above)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
 
-> **适用边界**：[MapTree] 由 Dapper `ToTreeList` 与 EF Core `ToTreeList`/`ToTreeListAsync` 读取；FreeSql `ToTreeList` 为 FreeSql 原生树构建，不读 [MapTree]。EF Core 无原生树查询，采用"平铺查询 + 内存建树"（核心库 `TreeBuilder` 按 Id/ParentId 组装），读 [MapTree]，语义与 Dapper 一致。详见 [how-to §6 树形查询](../how-to/orm/efcore-projection.md)。
+> **Applicability Boundary**: The `[MapTree]` attribute is read by Dapper’s `ToTreeList` and EF Core’s `ToTreeList`/`ToTreeListAsync`. FreeSql’s `ToTreeList` performs native tree construction and does *not* read `[MapTree]`. EF Core has no native hierarchical query support; it uses “flattened query + in-memory tree building” (the core library `TreeBuilder` assembles trees based on `Id`/`ParentId`). It reads `[MapTree]`, matching Dapper’s semantics. For details, see [how-to §6 Hierarchical Queries](../how-to/orm/efcore-projection.md).
 
-#### 方言体系（ISqlDialect）
+#### SQL Dialect System (`ISqlDialect`)
 
-`AsDto<TSource>(connection, dialect?)` 的 `dialect` 参数允许显式传入 SQL 方言实例。`null` 时由 `SqlDialectResolver.Resolve(connection)` 按 `IDbConnection` 类型名自动检测。方言对象仅影响两个 SQL 改写行为：
+The `dialect` parameter of `AsDto<TSource>(connection, dialect?)` allows explicit injection of a SQL dialect instance. When `null`, `SqlDialectResolver.Resolve(connection)` automatically detects the dialect based on the `IDbConnection` type name. The dialect object affects only two SQL rewriting behaviors:
 
-- **`CountSql(originalSql)`** — 将查询 SQL 改写为 COUNT 语句（用于分页前获取总数）。大多数方言剥离最外层 `ORDER BY`；Oracle 方言通过子查询包装保留内层 `ORDER BY`。
-- **`PageSql(originalSql, offsetParam, pageSizeParam)`** — 在原始 SQL 上追加分页子句（`LIMIT` / `OFFSET FETCH` / `ROWNUM` 等），根据不同数据库语法差异自动处理 `ORDER BY (SELECT NULL)` 等兼容性细节。
+- **`CountSql(originalSql)`** — Rewrites the original query SQL into a `COUNT` statement (used to retrieve total count before pagination). Most dialects strip the outermost `ORDER BY`; Oracle wraps the query in a subquery to preserve inner `ORDER BY`.
+- **`PageSql(originalSql, offsetParam, pageSizeParam)`** — Appends pagination clauses (e.g., `LIMIT` / `OFFSET FETCH` / `ROWNUM`) to the original SQL, automatically handling compatibility details such as `ORDER BY (SELECT NULL)` across different database syntaxes.
 
-**内置方言列表：**
+**Built-in Dialects:**
 
-| 方言类 | 适用数据库 | 命名空间 |
-| ------ | ---------- | -------- |
-| `SqlServerDialect` | SQL Server（2012+） | `NCMapper.Dapper` |
+| Dialect Class | Target Database | Namespace |
+|---------------|-----------------|-----------|
+| `SqlServerDialect` | SQL Server (2012+) | `NCMapper.Dapper` |
 | `MySqlDialect` | MySQL / MariaDB | `NCMapper.Dapper` |
 | `PostgreSqlDialect` | PostgreSQL | `NCMapper.Dapper` |
 | `SqliteDialect` | SQLite | `NCMapper.Dapper` |
 | `OracleDialect` | Oracle | `NCMapper.Dapper` |
 | `Db2Dialect` | IBM Db2 | `NCMapper.Dapper` |
 
-**显式指定方言：**
+**Explicit Dialect Specification:**
 
-[!code-csharp[Dapper 显式方言注入（AsDto 入口传 ISqlDialect）分页](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_PagedWithDialect)]
+[!code-csharp[Dapper explicit dialect injection (passing `ISqlDialect` to `AsDto`) for pagination](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_PagedWithDialect)]
 
-**自定义方言：**
+**Custom Dialects:**
 
-实现 `ISqlDialect` 接口的 `CountSql` / `PageSql` 两个方法即可。常用于包装内置方言并在改写时附加日志、或适配非标准 SQL 数据库：
+Implement the two methods `CountSql` and `PageSql` from the `ISqlDialect` interface. Common use cases include wrapping built-in dialects to add logging, or adapting to non-standard SQL databases:
 
 ```csharp
 public class LoggingSqliteDialect : ISqlDialect
@@ -235,10 +236,9 @@ public class LoggingSqliteDialect : ISqlDialect
     }
 }
 
-// 使用自定义方言
+// Using the custom dialect
 var page = connection.AsDto<OrderEntity>(new LoggingSqliteDialect())
     .ToPagedList<OrderDto>(sql, param, 1, 20);
 ```
 
-> **已知差异**：Oracle `CountSql` 通过子查询包装保留内层 `ORDER BY`（与 SqlServer/DB2 剥离顶层 `ORDER BY` 行为不同）；`PageSql` 中 `ORDER BY (SELECT NULL)` 自动追加策略因数据库而异。
-
+> **Known Differences**: Oracle’s `CountSql` preserves inner `ORDER BY` via subquery wrapping (unlike SQL Server/DB2, which strip the top-level `ORDER BY`). The automatic `ORDER BY (SELECT NULL)` appending strategy in `PageSql` varies across databases.

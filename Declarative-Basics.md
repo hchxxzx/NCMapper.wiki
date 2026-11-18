@@ -1,34 +1,35 @@
+# Basic Mapping (Attribute-Based Channel)
+
+## Overview
+
+Basic mapping is the core capability of NCMapper: copying property values from one object to another. NCMapper provides a dual-engine architecture that automatically selects the optimal path:
+
+- **Source Generator Engine**: At compile time, generates static mapping methods for each `[MapFrom]` type pair—zero delegate lookups, fully JIT-inlinable.  
+- **Runtime Expression Tree Engine**: For unregistered type pairs, compiles and caches expression trees on first invocation.
+
+Both engines produce identical results; the only difference lies in the execution path. Users need not concern themselves with which engine is used—`Mapper.Map<TSource, TTarget>(src)` automatically selects the optimal one.
+
+> **Declarative Dual Channels**:  
+> - *Attribute Channel*: DTOs annotated with `[MapFrom]` and related attributes.  
+> - *Fluent Channel*: Configuration declared via `FluentMappingConfig` within a class marked with `[MapperConfig]`.  
+>   
+> These two channels are equivalent and coexist:  
+> - **Different type pairs may freely mix both channels**.  
+> - **The same type pair (in either direction) may be declared by only one channel**; duplicate declarations trigger compile-time error `NCMAP_F11`. Circular or unordered mutual references are guarded by the `NCMAP025` family of diagnostics.  
+>   
+> This article focuses on the Attribute Channel. Equivalent Fluent syntax and all terminal usage examples are documented in [Fluent Entry](../fluent/basics.md).
+
 ---
-wiki-id: declarative/basics
-涉及诊断码: NCMAP001, NCMAP002, NCMAP005, NCMAP019
-库版本: v1.0.0+
-更新时间: 2026-09-29
----
 
-# 基础映射（Attribute 通道）
+## 1. Whitelist Matching (`[MapNoAutoMatch]`)
 
-## 概述
+Beyond default name-matching behavior, the Attribute Channel provides class-level whitelisting via `[MapNoAutoMatch]`: when applied, **only explicitly declared `[MapProperty]` members participate in mapping**, and all other identically named properties—even if matching in name and type—are excluded. This is functionally equivalent to `.NoAutoMatch()` in the Fluent Channel (demonstrated in scenario `101-no-auto-match`). It is ideal for scenarios requiring strict field control—e.g., “only map fields explicitly declared, prevent accidental mapping of newly added same-named properties.”
 
-基础映射是 NCMapper 最核心的能力：把一个对象的属性值复制到另一个对象。NCMapper 提供双引擎自动选择最优路径：
+## 1. Single-Object and List Mapping
 
-- **源生成器引擎**：编译时为每个 `[MapFrom]` 类型对生成静态映射方法，零委托查表，JIT 可内联
-- **运行时表达式树引擎**：未注册的类型对在首次调用时编译表达式树并缓存
+### Usage
 
-两者结果一致，差异仅在调用路径。用户无需关心走哪条路径——`Mapper.Map<TSource, TTarget>(src)` 会自动选择。
-
-> **声明式双通道**：「特性通道」= DTO 上标注 `[MapFrom]` 族特性；「Fluent 通道」= `[MapperConfig]` 配置类内用 `FluentMappingConfig` 链式声明。两通道等价并存：**不同类型对可自由混用**；**同一对类型（无论哪个方向）只能由一条通道声明一次**，双声明编译期报 `NCMAP_F11`（无序互指由 `NCMAP025` 同族把守）。本篇示例以特性通道为主，Fluent 等价写法与全部终端见 [Fluent 入口](../fluent/basics.md)。
-
----
-
-## 1. 白名单匹配（[MapNoAutoMatch]）
-
-默认同名自动匹配之外，特性通道提供对级白名单开关 `[MapNoAutoMatch]`：标注后仅显式声明的 `[MapProperty]` 参与映射，未列入白名单的同名属性一律不映射（与 Fluent 侧 `.NoAutoMatch()` 等价，后者由 101 场景 `101-no-auto-match` 片段演示）。适用于「只要显式声明的字段、防止新增同名属性被误映射」的收窄场景。
-
-## 1. 单对象映射与列表
-
-### 用法
-
-定义了 `[MapFrom]` 的目标类型，调用 `Mapper.Map` 即可完成同名属性复制。
+Once a target type is annotated with `[MapFrom]`, calling `Mapper.Map` performs automatic name-based property copying.
 
 ```csharp
 public class UserEntity
@@ -49,46 +50,46 @@ public class UserDto
 }
 ```
 
-单对象映射——
+Single-object mapping —  
 
-[!code-csharp[单对象映射](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
+[!code-csharp[Single-object mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
 
-列表映射——
+List mapping —  
 
-[!code-csharp[列表映射](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ListMap)]
+[!code-csharp[List mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ListMap)]
 
-带 Action 回调：映射后立即修改目标——
+With `Action` callback: modify the target immediately after mapping —  
 
-[!code-csharp[带 Action 回调的映射](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapWithAction)]
+[!code-csharp[Mapping with Action callback](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapWithAction)]
 
-更新已有对象：不创建新实例——
+Updating an existing object: no new instance is created —  
 
-[!code-csharp[更新已有对象](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_UpdateExisting)]
+[!code-csharp[Updating an existing object](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_UpdateExisting)]
 
-同一对映射声明在 Fluent 通道等价为（配置类内链式，无需改 DTO）：
+The equivalent Fluent declaration for the same type pair (declared in a configuration class, without modifying the DTO) is:
 
 ```csharp
 [MapperConfig]
 public class UserMapperConfig
 {
     public static void Configure(FluentMappingConfig cfg)
-        => cfg.For<UserEntity, UserDto>();      // 与 [MapFrom(typeof(UserEntity))] 等价，二选一
+        => cfg.For<UserEntity, UserDto>();      // Equivalent to [MapFrom(typeof(UserEntity))]; choose one
 }
 
-// 调用方式不变：Mapper.Map<UserEntity, UserDto>(entity)
+// Call site remains unchanged: Mapper.Map<UserEntity, UserDto>(entity)
 ```
 
-**要点**：
+**Key Points**:
 
-- `[MapFrom]` 标注在目标类型上，指明源类型
-- 同名同类型属性自动映射，无需额外配置
-- `MapList` 映射整个列表，返回新列表实例
-- `Action` 回调在映射完成后立即执行，避免二次遍历
-- 更新已有对象时，源属性覆写目标属性
+- `[MapFrom]` is placed on the **target type**, specifying the source type.
+- Properties with identical names and types are mapped automatically—no extra configuration required.
+- `MapList` maps the entire list and returns a **new list instance**.
+- The `Action` callback executes immediately after mapping completes—avoiding a second enumeration pass.
+- When updating an existing object, source property values overwrite corresponding target properties.
 
-### 1.1 集合属性自动映射
+### 1.1 Automatic Collection Property Mapping
 
-DTO 与 Entity 有同名集合属性时，元素映射自动发生：
+When DTO and Entity share collection-typed properties with identical names, element-wise mapping occurs automatically:
 
 ```csharp
 public class OrderEntity
@@ -103,82 +104,84 @@ public class OrderDto
     public int OrderId { get; set; }
     public List<OrderItemDto> Items { get; set; } = new();
 }
-// Items 元素自动从 OrderItemEntity → OrderItemDto
+// Items elements are automatically mapped from OrderItemEntity → OrderItemDto
 ```
 
-集合属性类型可以不同（如 `List<T>` → `IList<U>`），自动转换；Queue/Stack 映射保持元素顺序，`ObservableCollection<T>` 创建新实例可绑定 UI。
+Collection types may differ (e.g., `List<T>` → `IList<U>`), and conversion is handled automatically. `Queue<T>` and `Stack<T>` preserve element order. `ObservableCollection<T>` creates a new instance suitable for UI binding.
 
-**常见误用**：
+**Common Misuses**:
 
 ```csharp
-// ❌ List→Dictionary 直接映射不支持（Key 来源不明确）
-var dict = Mapper.MapList<UserEntity, UserDto>(entities);  // 返回 List<UserDto>
+// ❌ Direct List → Dictionary mapping is unsupported (key source is ambiguous)
+var dict = Mapper.MapList<UserEntity, UserDto>(entities);  // Returns List<UserDto>, not Dictionary
 
-// ✅ 先 MapList 为 List，再手动 ToDictionary
+// ✅ Map to List first, then manually ToDictionary
 var list = Mapper.MapList<UserEntity, UserDto>(entities);
 var dict = list.ToDictionary(d => d.Id);
 
-// ❌ 映射后修改源集合，期望目标同步变化
+// ❌ Modifying the source collection post-mapping does NOT synchronize with the target
 dtos = Mapper.MapList<UserEntity, UserDto>(entities);
-entities[0].Name = "Modified";  // dtos[0].Name 不会变——映射创建了独立副本
+entities[0].Name = "Modified";  // dtos[0].Name remains unchanged—mapping produces independent copies
 ```
 
-完整的集合类型矩阵与引擎内部机制见 [映射规则（语义）集合与字典](../../explanation/semantics/mapping-rules.md)。
+The complete matrix of supported collection types and internal engine mechanics are detailed in [Mapping Rules (Semantics): Collections & Dictionaries](../../explanation/semantics/mapping-rules.md).
 
-> ⚠️ 版本差异：编译期映射代码需要**映射声明锚**（`[MapFrom]` 标注，或 Fluent 配置类里的 `For<S,T>()` 声明——两者任一即告诉 NCMapper「这对类型存在映射声明」）。DTO 无锚时运行时表达式树引擎仍可工作，不会报错；但若类上还带了属性级映射配置标注（如 `[MapProperty]`/`[Convert]`），这些标注**一律不生效**（无锚不消费）且编译期报 **NCMAP019 Error**；纯未声明（无任何标注）仅提示 **NCMAP042 Info**（Dto 命名启发式）。
+> ⚠️ Version Note: Compile-time mapping code requires a **mapping declaration anchor**—either a `[MapFrom]` attribute on the DTO, or a `For<S,T>()` declaration in a Fluent configuration class. If no anchor exists, the runtime expression tree engine still works silently—but any property-level annotations (e.g., `[MapProperty]`, `[Convert]`) **are ignored entirely**, and compilation fails with **NCMAP019 Error**. Purely undeclared types (with zero annotations) emit only **NCMAP042 Info** (DTO naming heuristic).
 
 ---
 
-## 2. 异名字段与自定义转换
+## 2. Mismatched Field Names and Custom Conversions
 
-### 用法
+### Usage
 
-当源和目标属性名不一致时，用 `[MapProperty]` 指明对应关系；需要多字段组合或格式化时，用 `[Convert]`。
+When source and target property names differ, use `[MapProperty]` to declare the correspondence. For multi-field composition or formatting logic, use `[Convert]`.
 
-> **类级锚前提（映射配置跟随类锚）**：属性级标注（`[MapProperty]`/`[Convert]`/`[MapIgnore]` 等）只在**所在类有映射声明锚**时生效——锚 = 本类上的 `[MapFrom]` 标注，或 Fluent 配置类里对本类参与类型对的 `For<S,T>()` 声明。无锚时属性级标注一律不认（编译期报 `NCMAP019`）。下例的 `UserDetailDto` 已标注 `[MapFrom]`，故其属性级标注生效。
+> **Class-Level Anchor Requirement (Mapping Configurations Follow the Class Anchor)**: Property-level attributes (`[MapProperty]`, `[Convert]`, `[MapIgnore]`, etc.) take effect **only if the containing class has a mapping declaration anchor**—i.e., either `[MapFrom]` on the class itself, or a `For<S,T>()` declaration in a Fluent config class where this class participates as either source or target. Without such an anchor, property-level attributes are ignored (compile-time `NCMAP019` error). In the example below, `UserDetailDto` is annotated with `[MapFrom]`, so its property-level attributes are active.
 
 ```csharp
 [MapFrom(typeof(UserEntity))]
 public class UserDetailDto
 {
-    // 异名映射：源 Name → 目标 DisplayName
+    // Mismatched mapping: source Name → target DisplayName
     [MapProperty(typeof(UserEntity), nameof(UserEntity.Name))]
     public string DisplayName { get; set; } = "";
 
-    // 枚举 → 字符串转换
+    // Enum → string conversion (built-in)
     [MapProperty(typeof(UserEntity), nameof(UserEntity.Status))]
     public string StatusText { get; set; } = "";
 
-    // DateTime → 日期字符串（Convert + MapProperty 组合）
+    // DateTime → formatted date string (combined [MapProperty] + [Convert])
     [MapProperty(typeof(UserEntity), nameof(UserEntity.CreatedAt))]
     [Convert(typeof(DateTimeFormatter), nameof(DateTimeFormatter.Convert))]
     public string RegisterDate { get; set; } = "";
 
-    // 独立 Convert：无对应源属性，从 source 参数组合
+    // Standalone [Convert]: no corresponding source property—derives value from the source parameter
     [Convert(typeof(FullNameConverter), nameof(FullNameConverter.Convert))]
     public string FullName { get; set; } = "";
 }
 ```
 
-**要点**：
+**Key Points**:
 
-- `[MapProperty(typeof(T), nameof(T.Field))]` 的第一个类型参数 `T` 是**字段实际取数来源的源类型**：等于 `[MapFrom]` 主源即同源映射（最常见）；等于另一源类型即跨表/Compose 映射，**无需**与主源一致，也不会因此报错
-- `[Convert]` 可独立使用（无对应源属性），也可与 `[MapProperty]` 组合
-- 转换方法是静态方法（T0–T3 签名模板自动识别），声明于转换器类即可复用
-- 枚举到字符串的转换是内置类型转换，无需额外 Convert
+- In `[MapProperty(typeof(T), nameof(T.Field))]`, the first type argument `T` is the **actual source type from which the field value is read**:  
+  - If `T` matches the primary source declared in `[MapFrom]`, it’s a standard same-source mapping (most common).  
+  - If `T` is a different type, it enables cross-table or composed mappings—**no requirement to match the primary source**, and no error is raised.
+- `[Convert]` may be used standalone (no source property) or combined with `[MapProperty]`.
+- Converter methods must be static and conform to recognized signature templates (T0–T3); they can be reused across multiple mappings.
+- Enum-to-string conversion is built-in—no custom `[Convert]` needed.
 
-### 2.1 反向自定义转换（[ConvertBack]）
+### 2.1 Reverse Custom Conversion (`[ConvertBack]`)
 
-`[Convert]` 只服务正向（Entity→DTO）；反向（DTO→Entity）需要自定义转换时，在 DTO 属性上标注 `[ConvertBack(typeof(转换器类), nameof(转换器类.方法))]`。与 `[Convert]` 同属性并列合法（正向走 `[Convert]`、反向走 `[ConvertBack]`，互不干扰）：
+`[Convert]` applies only to forward mapping (Entity → DTO). For reverse mapping (DTO → Entity), annotate the DTO property with `[ConvertBack(typeof(ConverterType), nameof(ConverterType.Method))]`. Placing `[Convert]` and `[ConvertBack]` on the same property is valid and safe—forward uses `[Convert]`, reverse uses `[ConvertBack]`, with no interference.
 
 ```csharp
-// 正向转换器：DateTime → "yyyy-MM-dd"（T1 模板）
+// Forward converter: DateTime → "yyyy-MM-dd" (T1 signature)
 public static class DateFormatter
 {
     public static string Convert(DateTime fieldValue) => fieldValue.ToString("yyyy-MM-dd");
 }
 
-// 反向转换器：字符串 → DateTime 解析还原（T1 模板）
+// Reverse converter: string → DateTime parsing (T1 signature)
 public static class DateParser
 {
     public static DateTime Convert(string fieldValue)
@@ -189,46 +192,47 @@ public static class DateParser
 public class UserDto
 {
     [MapProperty(typeof(UserEntity), nameof(UserEntity.CreatedAt))]
-    [Convert(typeof(DateFormatter), nameof(DateFormatter.Convert))]      // 正向：格式化
-    [ConvertBack(typeof(DateParser), nameof(DateParser.Convert))]        // 反向：解析还原
+    [Convert(typeof(DateFormatter), nameof(DateFormatter.Convert))]      // Forward: formatting
+    [ConvertBack(typeof(DateParser), nameof(DateParser.Convert))]        // Reverse: parsing
     public string CreatedDate { get; set; } = "";
 }
 ```
 
-要点：
+**Key Points**:
 
-- 方法签名模板（T0–T3）与访问性要求与 `[Convert]` 一致（见 [映射规则（语义）类型转换链](../../explanation/semantics/mapping-rules.md)）
-- `string → DateTime` 等解析类转换**没有内置支持**（格式与文化差异需业务决策），一律走自定义转换方法
-- 转换方法应为纯函数（无副作用），否则映射结果依赖调用顺序、难以测试
+- Method signature templates (T0–T3) and accessibility requirements for `[ConvertBack]` match those for `[Convert]` (see [Mapping Rules (Semantics): Type Conversion Chains](../../explanation/semantics/mapping-rules.md)).
+- Parsing conversions like `string → DateTime` have **no built-in support**, due to format and culture variability requiring business-specific decisions—custom converters are mandatory.
+- Converter methods should be pure functions (no side effects); otherwise, mapping results become order-dependent and hard to test.
 
-**常见误用**：
+**Common Misuses**:
 
 ```csharp
-// ❌ 方法为 private：NCMAP035 Error（锚定类型上不存在可访问的静态方法）
+// ❌ Method is private: triggers NCMAP035 Error (no accessible static method found on anchored type)
 public class BadConverter
 {
     private static string Convert(int value) => "";
 }
 
-// ❌ 单参形态 nameof(OtherType.M) 截断：nameof 编译产物仅为 "M"，OtherType 被静默丢弃；
-//    方法位于其他类型时务必改用双参形态 [Convert(typeof(OtherType), nameof(OtherType.M))]
+// ❌ Using single-parameter nameof(OtherType.M) truncates: nameof yields only "M", discarding OtherType silently.  
+//    When the method resides in another type, always use the two-parameter form:  
+//    [Convert(typeof(OtherType), nameof(OtherType.M))]
 ```
 
 ---
 
-### 2.2 JSON 列映射（IsFromJson）
+### 2.2 JSON Column Mapping (`IsFromJson`)
 
-当数据库用 JSON 字符串列存储结构化对象时，用 `[MapProperty(IsFromJson = true)]` 实现 **对象 ↔ JSON 字符串** 双向转换，无需手动序列化/反序列化。
+When a database stores structured objects as JSON strings in a column, use `[MapProperty(IsFromJson = true)]` to enable bidirectional **object ↔ JSON string** conversion—no manual serialization/deserialization required.
 
 ```csharp
 public class ProductEntity
 {
     public int Id { get; set; }
-    // 数据库中的 JSON 字符串列
+    // JSON string column in database
     public string? SpecJson { get; set; }
 }
 
-// string(源) → 对象(目标)：反序列化 JSON
+// string (source) → object (target): deserializes JSON
 [MapFrom(typeof(ProductEntity))]
 public class ProductDto
 {
@@ -236,7 +240,7 @@ public class ProductDto
     public ProductSpec? Spec { get; set; }
 }
 
-// 对象(源) → string(目标)：序列化为 JSON
+// object (source) → string (target): serializes to JSON
 [MapFrom(typeof(ProductDto))]
 public class ProductEntity2
 {
@@ -245,24 +249,22 @@ public class ProductEntity2
 }
 ```
 
-**行为规则**：
+**Behavior Rules**:
 
-- 仅支持 **对象 ↔ string** 双向：对象侧必须是复杂引用类型（非 `string`、非值类型）
-- `string → string`：`IsFromJson` 无实际效果，直接赋值
-- 值类型参与的组合不支持：自动跳过该属性，并通过 `MapTracer` 输出跳过原因（开启 `GloballyEnabled` 时可见）
-- JSON 为空或 `null`：目标返回 `default`（值类型返回 `default(T)`，引用类型返回 `null`）
-- 畸形 JSON：反序列化失败抛 `MapException`（包装底层 `JsonException`）
+- Supports **object ↔ string** only: the object side must be a complex reference type (neither `string` nor a value type).
+- `string → string`: `IsFromJson` has no effect—direct assignment occurs.
+- Combinations involving value types are unsupported: the property is skipped, and the skip reason is logged via `MapTracer` (visible when `GloballyEnabled` is set).
+- Empty or `null` JSON: target receives `default` (`default(T)` for value types, `null` for reference types).
+- Malformed JSON: deserialization failure throws `MapException`, wrapping the underlying `JsonException`.
 
-**要点**：
+**Key Points**:
 
-- `IsFromJson` 会触发 `RequiresDowngrade = true`——ORM 投影（`AsDto`）遇到该特性会自动**降级到内存映射**，因为 SQL 无法表达 JSON 反序列化
-- 序列化策略可替换：见 [§2.3 JSON 序列化策略可替换](#23-json-序列化策略可替换)
+- `IsFromJson` sets `RequiresDowngrade = true`—ORM projections (e.g., `AsDto()`) encountering this attribute automatically **downgrade to in-memory mapping**, because SQL cannot express JSON deserialization.
+- JSON serialization strategy is replaceable: see [§2.3 Replaceable JSON Serialization Strategy](#23-replaceable-json-serialization-strategy).
 
----
+### 2.3 Replaceable JSON Serialization Strategy
 
-### 2.3 JSON 序列化策略可替换
-
-NCMapper 的 JSON 中转（`IsFromJson` 映射 + JSON 深拷贝）默认使用 `System.Text.Json`。可通过 `JsonSerializerBase.Current` 替换为其他实现（如 Newtonsoft.Json）：
+NCMapper’s JSON bridging (`IsFromJson` mapping + JSON deep copy) uses `System.Text.Json` by default. You can replace it with another implementation (e.g., Newtonsoft.Json) via `JsonSerializerBase.Current`:
 
 ```csharp
 public class NewtonsoftJsonSerializer : JsonSerializerBase
@@ -273,26 +275,26 @@ public class NewtonsoftJsonSerializer : JsonSerializerBase
         Newtonsoft.Json.JsonConvert.DeserializeObject(json, targetType);
 }
 
-// 全局替换
+// Global replacement
 JsonSerializerBase.Current = new NewtonsoftJsonSerializer();
 ```
 
-**要点**：
+**Key Points**:
 
-- `JsonSerializerBase.Current` 是 `static` 全局实例，默认 `SystemTextJsonSerializer`
-- 替换后，所有 JSON 中转映射与 JSON 深拷贝都使用新实例
-- 仅通过代码配置（非 `NCMapperOptions`）
-- ⚠️ **AOT 注意**：`JsonSerializerBase` 的 `Serialize`/`Deserialize` 标注了 `[RequiresDynamicCode]` 与 `[RequiresUnreferencedCode]`——反射式 JSON 序列化在 NativeAOT 下不可用，需改用源生成的 `JsonSerializerContext`
+- `JsonSerializerBase.Current` is a `static` global instance, defaulting to `SystemTextJsonSerializer`.
+- After replacement, *all* JSON bridging mappings and JSON deep copies use the new instance.
+- Configuration is code-only (not via `NCMapperOptions`).
+- ⚠️ **AOT Note**: `Serialize`/`Deserialize` in `JsonSerializerBase` are annotated with `[RequiresDynamicCode]` and `[RequiresUnreferencedCode]` — reflection-based JSON serialization is unavailable under NativeAOT; use source-generated `JsonSerializerContext` instead.
 
-> **相关 API**：`JsonConverter`——引擎侧 JSON 互转辅助类（表达式树 Lambda 与源生成代码经它完成对象 ↔ JSON 字符串转换，内部转发 `JsonSerializerBase.Current`；替换 Current 即替换其底层序列化实现）（源码锚：JsonConverter.cs:8）。
+> **Related API**: `JsonConverter` — an engine-side helper for JSON interconversion (expression-tree lambdas and source-generated code use it to convert between objects and JSON strings; internally delegates to `JsonSerializerBase.Current`. Replacing `Current` replaces its underlying serialization implementation). (Source anchor: JsonConverter.cs:8)
 
 ---
 
-## 3. PascalCase 扁平化
+## 3. PascalCase Flattening
 
-### 用法
+### Usage
 
-目标属性名按 PascalCase 拆分后，自动匹配源对象的嵌套路径。
+Target property names are automatically split on PascalCase boundaries and matched against nested paths in the source object.
 
 ```csharp
 public class UserEntity
@@ -309,17 +311,17 @@ public class UserDetailDto
 }
 ```
 
-**要点**：
+**Key Points**:
 
-- 拆分规则：`AddressCity` → `Address.City`
-- 源生成器 / ORM 投影 / 运行时 `Mapper.Map` 均支持扁平化，也支持同名匹配
-- 源生成器编译时生成 `src.Address?.City` 表达式，null 安全
+- Splitting rule: `AddressCity` → `Address.City`
+- Supported across source generators, ORM projections, and runtime `Mapper.Map`; also supports same-name matching.
+- Source generator emits `src.Address?.City` expressions at compile time, null-safe.
 
-> ⚠️ TFM 差异：PascalCase 扁平化在所有 TFM 下行为一致。源生成器编译时处理（生成 `src.Address?.City` null 安全链）；运行时 `Mapper.Map` 与 ORM 投影经共享 `BuildPathCandidates` 算法处理（段匹配 OrdinalIgnoreCase，仅正向）。
+> ⚠️ TFM Differences: PascalCase flattening behaves identically across all TFMs. The source generator processes it at compile time (generating null-safe chain `src.Address?.City`); runtime `Mapper.Map` and ORM projections share the `BuildPathCandidates` algorithm (case-insensitive ordinal segment matching, forward-only).
 
-### 3.1 多级嵌套扁平化
+### 3.1 Multi-level Nested Flattening
 
-PascalCase 扁平化支持 2-5 段路径，自动生成 null-conditional（`?.`）链式访问：
+PascalCase flattening supports path depths of 2–5 segments and auto-generates null-conditional (`?.`) chained access:
 
 ```csharp
 public class OrderEntity
@@ -338,34 +340,34 @@ public class Address
 [MapFrom(typeof(OrderEntity))]
 public class OrderDetailDto
 {
-    // 2 段：src.Customer?.Address
+    // 2-segment: src.Customer?.Address
     public string? CustomerAddress { get; set; }
 
-    // 3 段：src.Customer?.Address?.City
+    // 3-segment: src.Customer?.Address?.City
     public string? CustomerAddressCity { get; set; }
 
-    // 4 段：src.Customer?.Address?.City?.Length（值类型叶节点自动 ?? default）
+    // 4-segment: src.Customer?.Address?.City?.Length (value-type leaf nodes auto-apply ?? default)
     public int CustomerAddressCityLength { get; set; }
 }
 ```
 
-**拆分规则**：
+**Splitting Rules**:
 
-- 位掩码枚举切分：属性名按大写字母边界拆分（如 `CustomerAddressCity` → `Customer` + `Address` + `City`）
-- 支持路径段数 2~5 段，超出 5 段放弃拆分
-- 连续大写字母超过 4 个（如 `HTTPResponse`）放弃拆分，避免误拆缩写词
-- 值类型叶节点自动补充 `?? default(int)`，防止 null 引发异常
-- **方向限制**：正向为读路径（嵌套路径 → 扁平属性）；反向（DTO→Entity）为**写回**（扁平属性 → 嵌套路径赋值）：中间节点 null 时 new 创建、源值 null 整体跳过、[Convert] 例外（输出 null 不写）；集合索引/接口中间节点跳过 + 诊断/Trace
+- Bitmask-based enumeration splitting: property names are split at uppercase letter boundaries (e.g., `CustomerAddressCity` → `Customer` + `Address` + `City`).
+- Supports 2–5 path segments; splits beyond 5 segments are discarded.
+- Consecutive uppercase letters exceeding 4 characters (e.g., `HTTPResponse`) are not split to avoid mis-splitting acronyms.
+- Value-type leaf nodes automatically append `?? default(int)` to prevent null-related exceptions.
+- **Directional Constraint**: Forward direction is read-only (nested path → flattened property); reverse direction (DTO → Entity) performs **write-back** (flattened property → nested path assignment): intermediate `null` nodes are auto-instantiated; `null` source values skip assignment entirely; `[Convert]` is an exception (outputs `null`, no assignment). Collection indices and interface-typed intermediate nodes are skipped, with diagnostics/tracing.
 
-> ⚠️ **与 Projection 的关系**：ORM 投影（AsDto）不支持 `?.` 表达式翻译为 SQL。投影路径下需用导航属性 + `[MapProperty]` 替代扁平化。
+> ⚠️ **Relationship with Projection**: ORM projections (`AsDto`) cannot translate `?.` expressions into SQL. In projection contexts, use navigation properties + `[MapProperty]` instead of flattening.
 
 ---
 
-## 4. 双向映射与方向控制
+## 4. Bidirectional Mapping and Direction Control
 
-### 用法
+### Usage
 
-`[MapFrom]` 标注后正反向都可使用，无需重复配置。`[MapIgnore]` 控制特定属性只在指定方向参与映射。
+After applying `[MapFrom]`, both forward and reverse mapping are available without duplicate configuration. `[MapIgnore]` controls whether a specific property participates in mapping in a given direction.
 
 ```csharp
 [MapFrom(typeof(CustomerEntity))]
@@ -376,211 +378,208 @@ public class CustomerDto
     public string Phone { get; set; } = "";
     public string Region { get; set; } = "";
 
-    // 反向映射（DTO → Entity）时忽略此属性
+    // Ignored during reverse mapping (DTO → Entity)
     [MapIgnore(Direction.ToEntity)]
     public string DisplayLabel { get; set; } = "";
 }
 ```
 
-正向映射（可运行版本，samples 场景 201 `ForwardMap`）——
+Forward mapping (executable version, sample scenario 201 `ForwardMap`) —  
 
-[!code-csharp[正向映射：Entity → DTO](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ForwardMap)]
+[!code-csharp[Forward mapping: Entity → DTO](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ForwardMap)]
 
-反向验证的可运行版本（samples 场景 201 `BackwardMap`，`dotnet run --scenario 201`；DisplayLabel 不会写入 Entity）：
+Executable reverse-mapping verification (sample scenario 201 `BackwardMap`, run via `dotnet run --scenario 201`; `DisplayLabel` is not written to the Entity):
 
-[!code-csharp[反向映射验证：\[MapIgnore(Direction.ToEntity)\] 生效](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapIgnore)]
+[!code-csharp[Reverse mapping verification: \[MapIgnore(Direction.ToEntity)\] takes effect](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapIgnore)]
 
-**要点**：
+**Key Points**:
 
-- `Direction` 枚举：`ToDto`（Entity→DTO 时忽略）、`ToEntity`（DTO→Entity 时忽略）、`Both`（双向忽略）（：ToTarget 为残留旧名，实现为 ToDto）
-- 双向映射只需在一方标注 `[MapFrom]`
-- **侧别互斥**：`[MapFrom]` 在一个类上至多标注一次（重复标注编译期 CS0579），同一对类型全局只有一个锚；Fluent 侧对应 `For<A, B>` 与 `For<B, A>` 不得同时声明（`NCMAP025` 检测）
+- `Direction` enum values: `ToDto` (ignore when mapping Entity → DTO), `ToEntity` (ignore when mapping DTO → Entity), `Both` (ignore bidirectionally). (`ToTarget` is a legacy alias, implemented as `ToDto`.)
+- Bidirectional mapping requires `[MapFrom]` on only one side.
+- **Side Exclusivity**: A class may be annotated with `[MapFrom]` at most once (duplicate annotations trigger compile-time error CS0579); globally, only one anchor exists per type pair. In Fluent configuration, declaring both `For<A, B>` and `For<B, A>` is disallowed (`NCMAP025` diagnostic).
 
 ---
 
-## 5. 源生成器扩展方法
+## 5. Source Generator Extension Methods
 
-### 用法
+### Usage
 
-源生成器为每个 `[MapFrom]` 类型对自动生成扩展方法（`NCMapper.Generated` 命名空间），零委托直调。
+The source generator emits extension methods (in namespace `NCMapper.Generated`) for each `[MapFrom]` type pair — zero-delegate, direct calls.
 
 ```csharp
 using NCMapper.Generated;
 
-var dto = entity.MapToUserDto();                          // 创建新对象
-var dto = entity.MapToUserDto((src, tgt) => { ... });     // 带回调
-entity.MapToUserDto(existingDto);                         // 更新已有对象（void）
+var dto = entity.MapToUserDto();                          // Creates new object
+var dto = entity.MapToUserDto((src, tgt) => { ... });     // With callback
+entity.MapToUserDto(existingDto);                         // Updates existing object (void)
 ```
 
-**调用路径对比**：
+**Call Path Comparison**:
 
-| 调用方式 | 路径 | 性能 |
+| Call Style | Path | Performance |
 |---|---|---|
-| `Mapper.Map<UserEntity, UserDto>(entity)` | 经委托注册表查找 → 调用生成代码 | ~17-29ns |
-| `entity.MapToUserDto()` | 直接调用生成的静态方法，零委托 | ~13-27ns |
+| `Mapper.Map<UserEntity, UserDto>(entity)` | Looks up delegate registry → invokes generated code | ~17–29 ns |
+| `entity.MapToUserDto()` | Direct call to generated static method, zero delegate | ~13–27 ns |
 
-两者结果完全一致，差异仅在调用路径。扩展方法省去一次字典查找，适合热路径场景。
+Results are identical; only the call path differs. Extension methods eliminate one dictionary lookup, ideal for hot paths.
 
-### 5.1 [ModuleInitializer] 预注册
+### 5.1 `[ModuleInitializer]` Pre-registration
 
-源生成器生成一个 `GeneratedMapperInitializer` 类，使用 `[ModuleInitializer]` 特性在模块加载时自动注册所有映射委托到 `Mapper` 静态类：
+The source generator emits a `GeneratedMapperInitializer` class using the `[ModuleInitializer]` attribute to auto-register all mapping delegates into the `Mapper` static class upon module load:
 
 ```csharp
-// 源生成器自动生成（用户无需编写；CodeGenerator.GenerateModuleInitializer）
+// Auto-generated by source generator (no user code required; CodeGenerator.GenerateModuleInitializer)
 [System.Runtime.CompilerServices.ModuleInitializer]
 internal static void Initialize()
 {
     NCMapper.Mapper.RegisterGeneratedCore<UserEntity, UserDto>(GeneratedMapper.Map_UserEntity_To_UserDto);
     NCMapper.Mapper.RegisterGenerated<UserEntity, UserDto>(GeneratedMapper.Map_UserEntity_To_UserDto_WithAction);
-    // ... 所有 [MapFrom] 类型对（方法名模板：Map_{源}_To_{目标}）
+    // ... All [MapFrom] type pairs (method name template: Map_{Source}_To_{Target})
 }
 ```
 
-**要点**：
+**Key Points**:
 
-- `[ModuleInitializer]` 在程序集加载时自动执行，无需在 `Program.cs` 中手动注册
-- 这也是 `Mapper.Map<T,S>(src)` 能走源生成器路径的原因——预注册后委托查找表已有映射代码
-- `Mapper.ClearCache()` 仅清除运行时缓存，不影响源生成器预注册的委托
-- 扩展方法与 `Mapper.Map` 走同一份源生成器映射代码，性能基本等价
+- `[ModuleInitializer]` executes automatically at assembly load — no manual registration needed in `Program.cs`.
+- This enables `Mapper.Map<T,S>(src)` to use source-generated paths — pre-registration populates the delegate lookup table.
+- `Mapper.ClearCache()` clears only runtime caches, *not* pre-registered source-generated delegates.
+- Extension methods and `Mapper.Map` share the same source-generated mapping logic — performance is effectively equivalent.
 
-### 5.2 源生成器扩展方法全集
+### 5.2 Full Set of Source Generator Extension Methods
 
-每个 `[MapFrom]` 类型对生成 6 个扩展方法：
+Each `[MapFrom]` type pair generates six extension methods:
 
-| 方法 | 说明 | 返回类型 |
+| Method | Description | Return Type |
 |---|---|---|
-| `src.MapToXxxDto()` | 创建新对象 | `XxxDto` |
-| `src.MapToXxxDto(Action<src,dto>)` | 带回调创建 | `XxxDto` |
-| `src.MapToXxxDto(dto target)` | 更新已有对象 | `void` |
-| `src.MapToXxxDto(dto target, Action<src,dto>)` | 带回调更新 | `void` |
-| `srcs.MapToXxxDtoList()` | 列表映射 | `List<XxxDto>` |
-| `srcs.MapToXxxDtoList(Action<src,dto>)` | 带回调列表映射 | `List<XxxDto>` |
+| `src.MapToXxxDto()` | Creates new object | `XxxDto` |
+| `src.MapToXxxDto(Action<src,dto>)` | Creates with callback | `XxxDto` |
+| `src.MapToXxxDto(dto target)` | Updates existing object | `void` |
+| `src.MapToXxxDto(dto target, Action<src,dto>)` | Updates with callback | `void` |
+| `srcs.MapToXxxDtoList()` | List mapping | `List<XxxDto>` |
+| `srcs.MapToXxxDtoList(Action<src,dto>)` | List mapping with callback | `List<XxxDto>` |
 
-> **反向直调（DTO → Entity）**：`[MapFrom]` DTO 同样生成反向 6 重载扩展
-> （`dto.MapToXxxEntity()` / `MapToXxxEntity(Action)` / `MapToXxxEntity(entity)` 更新 / `MapToXxxEntity(entity, Action)` /
-> `dtos.MapToXxxEntityList()` / `MapToXxxEntityList(Action)`），形态与上表对称，方法名 = `MapTo{正向源类型名}`。
-> 声明跨表子源字段的 DTO 同样生成，反向只覆盖主源字段（[Compose §5.1](../compose/compose.md)）。
+> **Reverse Direct Calls (DTO → Entity)**: `[MapFrom]` DTOs likewise generate symmetric reverse overloads (e.g., `dto.MapToXxxEntity()`, `MapToXxxEntity(Action)`, `MapToXxxEntity(entity)` for update, `MapToXxxEntity(entity, Action)`, `dtos.MapToXxxEntityList()`, `MapToXxxEntityList(Action)`), with method names following `MapTo{forward-source-type-name}`. DTOs declaring cross-table sub-source fields also generate these; reverse mapping updates only primary-source fields ([Compose §5.1](../compose/compose.md)).
 
-[!code-csharp[正反双向更新：零堆分配 + CRUD 写回](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#Declarative_ReverseMap_Pair)]
+[!code-csharp[Bidirectional update: zero heap allocation + CRUD write-back](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#Declarative_ReverseMap_Pair)]
 
-> 💡 **性能提示**：CRUD 场景推荐使用 `MapToXxxDto(target)` 更新已有对象，避免创建新对象的堆分配。源生成 `_Update` 方法直接调用生成的静态方法，零委托 + 零堆分配。
+> 💡 **Performance Tip**: For CRUD scenarios, prefer `MapToXxxDto(target)` to update existing objects — avoids heap allocations from new object creation. The source-generated `_Update` method directly invokes the generated static method: zero delegate + zero heap allocation.
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：DTO 无映射声明（或带标注无锚）
+### Misuse 1: DTO Without Mapping Declaration (or Annotated but Unanchored)
 
 ```csharp
-// ❌ 误用 A：DTO 未声明映射，源生成器不会为其生成映射代码
+// ❌ Misuse A: DTO lacks mapping declaration → source generator emits no mapping code
 public class UserDto { ... }
 var dto = Mapper.Map<UserEntity, UserDto>(entity);
-// → NCMAP042 Info: UserDto 命名像 DTO 但未声明映射（Dto 命名启发式提示）
+// → NCMAP042 Info: UserDto name resembles a DTO but has no mapping declaration (DTO naming heuristic)
 
-// ❌ 误用 B：类上带属性级配置标注却无映射声明锚
+// ❌ Misuse B: Class contains property-level configuration attributes but lacks mapping anchor
 public class UserDto
 {
     [MapProperty(typeof(UserEntity), nameof(UserEntity.Name))]
     public string DisplayName { get; set; } = "";
 }
-// → NCMAP019 Error: 映射配置标注所在类无映射声明锚（无锚不消费，标注不生效）
+// → NCMAP019 Error: Mapping configuration attribute applied to class lacking mapping anchor (no anchor → no consumption, annotation ignored)
 
-// ✅ 正确：标注 [MapFrom(typeof(源类型))]，或在 Fluent 配置类声明 For<S,T>()
+// ✅ Correct: Declare [MapFrom(typeof(SourceType))] or declare For<S,T>() in Fluent config
 [MapFrom(typeof(UserEntity))]
 public class UserDto { ... }
 ```
 
-### 误用 2：[MapProperty] 类型不兼容
+### Misuse 2: `[MapProperty]` Type Incompatibility
 
 ```csharp
-// ❌ 误用：目标属性类型与源字段类型不兼容
+// ❌ Misuse: Target property type incompatible with source field type
 [MapFrom(typeof(UserEntity))]
 public class UserDetailDto
 {
     [MapProperty(typeof(UserEntity), nameof(UserEntity.Name))]
-    public int DisplayName { get; set; }  // string → int 无法赋值
+    public int DisplayName { get; set; }  // string → int assignment impossible
 }
-// → NCMAP002 Warning: 目标属性类型(int)与源字段类型(string)不兼容
+// → NCMAP002 Warning: Target property type (int) incompatible with source field type (string)
 
-// ✅ 正确：目标属性类型与源字段类型兼容
+// ✅ Correct: Target property type compatible with source field type
 [MapProperty(typeof(UserEntity), nameof(UserEntity.Name))]
 public string DisplayName { get; set; } = "";
 ```
 
-> 💡 说明：`[MapProperty]` 第一个类型参数只需是**字段实际取数来源的源类型**——等于 `[MapFrom]` 主源即同源映射（最常见）；等于另一源类型即为**跨表 / Compose 映射**（例如从 Compose 的第二源取字段），这是完全受支持的用法，**不会**因"≠ `[MapFrom]` 源"而报错。NCMAP002 仅在目标属性类型与源字段类型无法赋值时触发，与"第一参数是否等于 `[MapFrom]` 源"无关；字段名在对应源类型中不存在时，同源报 NCMAP001、跨表报 NCMAP005。
+> 💡 Explanation: The first type parameter of `[MapProperty]` must be the **actual source type from which the field is read** — equal to the `[MapFrom]` primary source for same-source mapping (most common); equal to another source type for **cross-table / Compose mapping** (e.g., reading a field from Compose’s second source). This usage is fully supported and *does not* trigger errors just because it differs from the `[MapFrom]` source. `NCMAP002` fires *only* when the target property type and the specified source field type are assignment-incompatible — it is unrelated to whether the first parameter matches the `[MapFrom]` source. If the field name does not exist in the declared source type, same-source cases report `NCMAP001`, cross-table cases report `NCMAP005`.
 
-> NCMAP001 检测 `[MapProperty]` 指定的源字段在源类型中不存在（编译期 Warning）；同源字段不存在报 NCMAP001、跨表字段不存在报 NCMAP005。NCMAP002 检测目标属性类型与 `[MapProperty]` 指定的源字段类型不兼容（无法赋值）。无映射声明锚的配置标注触发 NCMAP019（Error，无锚不消费）；纯未声明仅 NCMAP042（Info）。详见 [诊断码全索引](../../diagnostics/rules.md)。
+> `NCMAP001` detects that the source field named in `[MapProperty]` does not exist in the declared source type (compile-time Warning); same-source missing-field reports `NCMAP001`, cross-table missing-field reports `NCMAP005`. `NCMAP002` detects assignment incompatibility between the target property type and the `[MapProperty]`-declared source field type. Configuration attributes without a mapping anchor trigger `NCMAP019` (Error: no anchor → no consumption); purely undeclared types trigger only `NCMAP042` (Info). See the full diagnostic index at [Diagnostic Rules Index](../../diagnostics/rules.md).
 
-### 误用 3：PascalCase 展平属性反向映射
+### Misuse 3: Reverse Mapping with PascalCase-Flattened Properties
 
 ```csharp
-// ❌ 误用：含 PascalCase 展平属性的 DTO 反向映射
+// ❌ Misuse: Reverse mapping a DTO containing PascalCase-flattened properties
 [MapFrom(typeof(UserEntity))]
 public class UserDetailDto
 {
-    public string AddressCity { get; set; } = "";  // 展平属性
+    public string AddressCity { get; set; } = "";  // Flattened property
 }
 
-// 反向映射时，AddressCity 找不到 UserEntity 的对应属性，静默跳过
+// During reverse mapping, AddressCity has no corresponding property in UserEntity and is silently skipped.
 var entity = Mapper.Map<UserDetailDto, UserEntity>(dto);
 
-// ✅ 正确：展平属性仅用于正向映射；需要反向时声明对象属性
+// ✅ Correct: Flattened properties are intended for forward mapping only; declare object properties when reverse mapping is required.
 [MapFrom(typeof(UserEntity))]
 public class UserDetailDto
 {
-    public Address? Address { get; set; }  // 对象属性，可双向映射
+    public Address? Address { get; set; }  // Object property enabling bidirectional mapping
 }
 ```
 
-### 误用 4：担心 [MapIgnore] 影响正向映射性能
+### Misuse 4: Concern That `[MapIgnore]` Impacts Forward-Mapping Performance
 
-`[MapIgnore]` 在映射表达式构建阶段就已确定，不产生运行时分支——加多少个都不影响运行时性能，它只有逻辑控制作用。
+`[MapIgnore]` is resolved during the mapping expression construction phase and introduces no runtime branching — adding any number of such attributes has zero impact on runtime performance. It serves purely as a compile-time logical control mechanism.
 
-**多种机制同时作用于同一属性时的优先级**（忽略 > 自定义转换 > 异名路由 > 同名匹配）与反向映射完整契约见 [映射规则（语义）](../../explanation/semantics/mapping-rules.md)。
+The **priority order when multiple mechanisms apply to the same property** (Ignore > Custom Conversion > Name-Routing > Name-Matching) and the full contract for reverse mapping are detailed in [Mapping Rules (Semantics)](../../explanation/semantics/mapping-rules.md).
 
 ---
 
-## 小结
+## Summary
 
-| 能力 | API | 特性 |
+| Capability | API | Feature |
 |---|---|---|
-| 单对象映射 | `Mapper.Map<TSource, TTarget>(src)` | `[MapFrom]` |
-| 列表映射 | `Mapper.MapList<TSource, TTarget>(srcs)` | `[MapFrom]` |
-| 回调 | `Mapper.Map(src, Action)` | — |
-| 更新已有对象 | `Mapper.Map(src, target)` | — |
-| 异名字段 | — | `[MapProperty]` |
-| 自定义转换 | — | `[Convert]` 静态方法引用 |
-| JSON 列映射 | `[MapProperty(IsFromJson = true)]` | 对象↔string 双向，触发投影降级 |
-| JSON 序列化策略 | `JsonSerializerBase.Current` | 可替换为 Newtonsoft.Json |
-| 扁平化 | — | PascalCase 命名约定（源生成器） |
-| 双向映射 | 正反向 `Mapper.Map` | `[MapFrom]` |
-| 方向控制 | — | `[MapIgnore(Direction)]` |
-| 零委托直调 | `src.MapToXxxDto()` | 源生成器扩展方法 |
+| Single-object mapping | `Mapper.Map<TSource, TTarget>(src)` | `[MapFrom]` |
+| List mapping | `Mapper.MapList<TSource, TTarget>(srcs)` | `[MapFrom]` |
+| Callbacks | `Mapper.Map(src, Action)` | — |
+| Updating existing objects | `Mapper.Map(src, target)` | — |
+| Mismatched field names | — | `[MapProperty]` |
+| Custom conversions | — | `[Convert]` (static method reference) |
+| JSON column mapping | `[MapProperty(IsFromJson = true)]` | Bidirectional object ↔ string mapping; triggers projection downgrade |
+| JSON serialization strategy | `JsonSerializerBase.Current` | Replaceable with Newtonsoft.Json |
+| Flattening | — | PascalCase naming convention (source generator) |
+| Bidirectional mapping | Forward & reverse `Mapper.Map` | `[MapFrom]` |
+| Direction control | — | `[MapIgnore(Direction)]` |
+| Zero-delegate direct invocation | `src.MapToXxxDto()` | Source-generator extension methods |
 
 ---
 
-## 配套示例
+## Companion Examples
 
-本文示例代码位于 `samples/NCMapper.Samples/02-Declarative/`：
+The sample code for this article resides in `samples/NCMapper.Samples/02-Declarative/`:
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 201
 ```
 
-核心示例源码（单点同源，`dotnet run --scenario` 可运行验证）：
+Core example source code (single-point, same-source; runnable and verifiable via `dotnet run --scenario`):
 
-[!code-csharp[单对象映射](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
+[!code-csharp[Single-object mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
 
-[!code-csharp[更新已有对象](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_UpdateExisting)]
+[!code-csharp[Updating existing objects](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_UpdateExisting)]
 
-[!code-csharp[反向直调六重载巡览](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ReverseExtensions)]
+[!code-csharp[Reverse direct-invocation overloads overview](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ReverseExtensions)]
 
-核心逻辑见 `BasicScenarios.cs`，每个静态方法对应一个子场景。
+The core logic resides in `BasicScenarios.cs`, where each static method corresponds to a distinct sub-scenario.
 
 ---
 
-## 进一步阅读
+## Further Reading
 
-- 相关篇目：[映射规则（语义）](../../explanation/semantics/mapping-rules.md) · [advanced](advanced.md)
-- 技术文档深挖：[全集式技术文档](../../reference/features.md) 第 5 章
+- Related topics: [Mapping Rules (Semantics)](../../explanation/semantics/mapping-rules.md) · [advanced](advanced.md)
+- In-depth technical documentation: Chapter 5 of the [Comprehensive Technical Reference](../../reference/features.md)

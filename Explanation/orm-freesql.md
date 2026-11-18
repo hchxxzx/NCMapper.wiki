@@ -1,122 +1,123 @@
-<!-- 来源：NCMapper 主技术文档 §11.2 NCMapper.FreeSql 扩展包 -->
-### 11.2 NCMapper.FreeSql 扩展包
+<!-- Source: NCMapper Main Technical Documentation §11.2 NCMapper.FreeSql Extension Package -->
 
-#### 安装与引用
+### 11.2 NCMapper.FreeSql Extension Package
+
+#### Installation and Reference
 
 ```xml
 <PackageReference Include="NCMapper.FreeSql" />
 ```
 
-#### 单表查询
+#### Single-Table Queries
 
-各项可运行版本（`using NCMapper;` + `NCMapper.FreeSql` 扩展；演示条件按样本数据设定）：
+The following runnable examples assume `using NCMapper;` and the `NCMapper.FreeSql` extension are in scope, with conditions set according to sample data:
 
-[!code-csharp[列表投影 ToList](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
-[!code-csharp[单条投影 First](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
-[!code-csharp[异步终端巡览：ToListAsync 与 FirstAsync](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_FreeSqlAsyncTerminals)]
+[!code-csharp[List Projection: ToList](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+[!code-csharp[Single Item Projection: First](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
+[!code-csharp[Async Terminal Methods: ToListAsync and FirstAsync](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_FreeSqlAsyncTerminals)]
 
-#### 多表 Compose 查询
+#### Multi-Table Compose Queries
 
-FreeSql 的 `ISelect<T1, T2>` / `ISelect<T1, T2, T3>` 多表接口同样支持 `AsDto()`：
+FreeSql’s multi-table interfaces — `ISelect<T1, T2>` and `ISelect<T1, T2, T3>` — also support `AsDto()`:
 
 ```csharp
-// 双表 — DTO 通过 [MapProperty(typeof(CustomerEntity), ...)] 声明跨表字段
+// Two tables — cross-table fields declared via [MapProperty(typeof(CustomerEntity), ...)]
 var dtos = fsql.Select<OrderEntity, CustomerEntity>()
     .AsDto()
     .ToList<OrderDetailDto>();
 
-// 三表
+// Three tables
 var dtos = fsql.Select<OrderEntity, CustomerEntity, ProductEntity>()
     .AsDto()
     .ToList<OrderFullDto>();
 ```
 
-默认走**投影表达式路径**（`ISelect<T1,T2>.ToList(expr)` 在 SQL 侧完成多表字段映射）；仅当导航属性无法翻译为 SQL 时才降级：查询 `Tuple<T1, T2>` 实体 → 逐条 `Mapper.Compose<TTarget>(item1, item2)` 内存组合映射。
+By default, mapping proceeds via the **projection expression path**, where FreeSql translates the multi-table field mapping directly into SQL (e.g., `ISelect<T1,T2>.ToList(expr)`). A fallback occurs only when navigation properties cannot be translated to SQL: the query first retrieves `Tuple<T1, T2>` entities, then maps them in-memory using `Mapper.Compose<TTarget>(item1, item2)`.
 
-#### 分页查询
+#### Paginated Queries
 
-[!code-csharp[ToPagedListAsync 异步分页（page/TotalPages/TotalCount 状态可在返回的 PagedList 上读取）](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_FreeSqlPagedAsync)]
+[!code-csharp[ToPagedListAsync — Asynchronous Pagination (page, TotalPages, and TotalCount states are available on the returned PagedList)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_FreeSqlPagedAsync)]
 
-分页在 SQL 侧完成（两条路径均如此）：先 `Count()` 获取总数，再 `Page(page, pageSize)` 分页查询。
+Pagination is performed entirely on the SQL side (both paths below apply): first, `Count()` retrieves the total count; then, `Page(page, pageSize)` executes the paginated query.
 
-#### 可用终端方法
+#### Available Terminal Methods
 
-| 方法                                              | 说明                                             |
-| ----------------------------------------------- | ---------------------------------------------- |
-| `ToList<TTarget>()`                             | 查询列表映射为 DTO                                    |
-| `ToListAsync<TTarget>(ct)`                      | 异步查询列表                                         |
-| `First<TTarget>()`                              | 查询单条映射为 DTO                                    |
-| `FirstAsync<TTarget>(ct)`                       | 异步查询单条                                         |
-| `ToPagedList<TTarget>(page, pageSize)`          | 分页查询                                           |
-| `ToPagedListAsync<TTarget>(page, pageSize, ct)` | 异步分页查询                                         |
-| **`ToChunkDto<TTarget>(size, done)`**           | 分块查询 + 回调，每批映射为 DTO（替代 ToChunk）                |
-| `ToTreeList<TTarget>()`                         | 树形 DTO 投影（自引用树 DTO 须含 `List<TTarget>` 子集合导航属性） |
-| `ToTreeListAsync<TTarget>(ct)`                  | 异步树形 DTO 投影                                    |
-| `ToDictionary<TTarget>(keySelector)`            | 字典投影（`keySelector` 为 `Func<>` 内存执行，无需 SQL 翻译）  |
-| `ToDictionaryAsync<TTarget>(keySelector, ct)`   | 异步字典投影                                         |
+| Method                                              | Description                                                                 |
+| --------------------------------------------------- | --------------------------------------------------------------------------- |
+| `ToList<TTarget>()`                                 | Projects query results into a list of DTOs.                               |
+| `ToListAsync<TTarget>(ct)`                          | Asynchronously projects query results into a list of DTOs.                  |
+| `First<TTarget>()`                                  | Projects a single query result into a DTO.                                  |
+| `FirstAsync<TTarget>(ct)`                           | Asynchronously projects a single query result into a DTO.                   |
+| `ToPagedList<TTarget>(page, pageSize)`              | Performs paginated query and returns a `PagedList<TTarget>`.              |
+| `ToPagedListAsync<TTarget>(page, pageSize, ct)`     | Asynchronously performs paginated query and returns a `PagedList<TTarget>`. |
+| **`ToChunkDto<TTarget>(size, done)`**              | Chunked query + callback: each chunk is projected into DTOs (replaces `ToChunk`). |
+| `ToTreeList<TTarget>()`                             | Tree-shaped DTO projection (self-referencing tree DTOs must declare a `List<TTarget>` child collection navigation property). |
+| `ToTreeListAsync<TTarget>(ct)`                      | Asynchronously projects tree-shaped DTOs.                                   |
+| `ToDictionary<TTarget>(keySelector)`                | Dictionary projection (`keySelector` is a `Func<>` executed in-memory; no SQL translation required). |
+| `ToDictionaryAsync<TTarget>(keySelector, ct)`       | Asynchronously projects dictionary DTOs.                                    |
 
-**ToChunkDto 分块查询**：
+**Chunked Query with `ToChunkDto`**:
 
-[!code-csharp[FreeSql ToChunkDto 回调式分块处理](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
+[!code-csharp[FreeSql ToChunkDto — Callback-Based Chunked Processing](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
 
-#### 适用查询模式与边界
+#### Supported Query Patterns and Boundaries
 
-`AsDto()` 的本质是**实体→DTO 属性名映射**：NCMapper 根据 `[MapFrom]` / `[MapProperty]` 声明，生成 `Expression<Func<TSource, TTarget>>` 投影表达式交给 FreeSql 翻译为 SQL SELECT。因此，凡是 FreeSql 查询链最终仍以 `ISelect<TSource>` 形态返回**完整实体**的场景，均可在 `.AsDto()` 之前自由组合。
+`AsDto()` fundamentally performs **entity-to-DTO property-name mapping**: NCMapper generates an `Expression<Func<TSource, TTarget>>` projection expression based on `[MapFrom]` / `[MapProperty]` declarations, which FreeSql then translates into a SQL `SELECT`. Therefore, any FreeSql query chain that ultimately returns a full entity via `ISelect<TSource>` can freely compose before `.AsDto()`.
 
-**兼容的查询模式**（AsDto 之前任意链式）：
+**Compatible Query Patterns** (arbitrary chaining before `AsDto()`):
 
-前四项（WhereIf / WithSql / 子查询 Any / IncludeMany）的可运行版本：
+The first four patterns (with runnable examples):
 
-[!code-csharp[WhereIf 动态条件](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WhereIfFilter)]
-[!code-csharp[WithSql 子查询作为数据源](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WithSqlAsDto)]
-[!code-csharp[子查询过滤（Exists / In，Any 谓词）](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_AnySubquery)]
-[!code-csharp[Include / IncludeMany（降级路径自动处理集合导航）](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+[!code-csharp[WhereIf — Dynamic Filtering](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WhereIfFilter)]
+[!code-csharp[WithSql — Subquery as Data Source](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WithSqlAsDto)]
+[!code-csharp[Subquery Filtering (Exists / In / Any Predicates)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_AnySubquery)]
+[!code-csharp[Include / IncludeMany (Collection navigations handled automatically in fallback path)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
 
-其余项（FreeSql 原生链形态，NCMapper 仅在其后消费 AsDto）：
+Other native FreeSql chain forms (NCMapper consumes `AsDto()` only *after* these):
 
 ```csharp
-// Count(out total) + Page 手动分页
+// Manual pagination: Count(out total) + Page
 fsql.Select<UserEntity>()
     .Where(u => u.IsActive)
     .Count(out var total)
     .Page(pageIndex, pageSize)
     .AsDto().ToList<UserDto>();
 
-// OrderBy / OrderByDescending
+// Ordering
 fsql.Select<UserEntity>()
     .OrderByDescending(u => u.CreatedAt)
     .AsDto().ToList<UserDto>();
 
-// WhereCascade 广播条件
+// WhereCascade — Broadcast condition across joins
 fsql.Select<OrderEntity>()
     .LeftJoin(o => o.Customer.Id == o.CustomerId)
     .WhereCascade(x => x.IsDeleted == false)
     .AsDto().ToList<OrderDto>();
 
-// 导航属性联表（自动 LeftJoin）
+// Navigation-property-based joins (automatically translated to LEFT JOIN)
 fsql.Select<OrderEntity>()
     .LeftJoin(o => o.Customer.Id == o.CustomerId)
     .AsDto().ToList<OrderDto>();
 ```
 
-**不兼容的场景及替代写法**：
+**Incompatible Scenarios and Alternatives**:
 
-| 场景                         | 原因                                                                                                                        | 替代写法                                                 |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `GroupBy` 聚合               | **编译错误**（`[Obsolete(error:true)]`） — GroupBy 后返回 `ISelectGrouping`，结果不再是实体而是聚合值                                           | **推荐**：FreeSql 原生聚合投影（SQL 侧 GROUP BY）；**不推荐**：先 `.AsDto().ToList()` 再在内存中 GroupBy（全量物化，性能损失大） |
-| `ToChunk` 分块流式             | ToChunk 返回 void，无返回值供 AsDto 链式                                                                                            | 使用 `.AsDto().ToChunkDto(size, done)`                 |
-| `ToTreeList` 树形            | **已支持**：`AsDto().ToTreeList<TTarget>()` / `ToTreeListAsync<TTarget>()` 直接生成树形 DTO 投影（自引用树 DTO 须含 `List<TTarget>` 子集合导航属性） | 详见 [freesql-advanced 树形投影](../how-to/orm/freesql-advanced.md)                          |
-| FreeSql 原生 `ToList<Dto>()` | FreeSql 自身的 DTO 映射（按属性名匹配，无 NCMapper 特性支持）                                                                                | 需要特性链用 AsDto；简单同名映射两者皆可                              |
+| Scenario                     | Reason                                                                                                                                 | Alternative                                                                 |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GroupBy` Aggregation         | **Compilation error** (`[Obsolete(error:true)]`) — `GroupBy` returns `ISelectGrouping`, whose result is not an entity but aggregated values. | **Recommended**: Use FreeSql’s native aggregation projection (SQL-side `GROUP BY`). <br> **Not recommended**: Call `.AsDto().ToList()` first, then group in-memory (full materialization → severe performance penalty). |
+| `ToChunk` Streaming           | `ToChunk` returns `void`; no return value for chaining `AsDto()`.                                                                      | Use `.AsDto().ToChunkDto(size, done)`.                                      |
+| `ToTreeList` Tree Projection  | **Supported**: `AsDto().ToTreeList<TTarget>()` / `ToTreeListAsync<TTarget>()` directly produce tree-shaped DTO projections (self-referencing DTOs require `List<TTarget>` child collection navigation property). | See [freesql-advanced tree projection](../how-to/orm/freesql-advanced.md). |
+| FreeSql-native `ToList<Dto>()` | FreeSql’s built-in DTO mapping (name-based matching only; no NCMapper attribute support).                                               | Use `AsDto()` when attributes or advanced mapping logic are needed; simple name-matching works with either. |
 
-**GroupBy 示例（编译期错误 + 替代写法）**：
+**`GroupBy` Example (Compilation Error + Alternatives)**:
 
 ```csharp
-// ✗ 编译错误 — [Obsolete(error:true)] 阻止编译
+// ✗ Compilation error — [Obsolete(error:true)] blocks compilation
 // fsql.Select<OrderEntity>().GroupBy(a => a.Status).AsDto().ToList<OrderStatsDto>();
-// 错误信息: "FreeSql GroupBy 后不可使用 AsDto。替代写法：① 先.AsDto().ToList() 再在内存中 GroupBy；② 使用 FreeSql 原生 Select 聚合语法"
-// 注：错误信息中的 ①② 是并列列举，不代表优先级；实际应优先选用 ② 原生聚合
+// Error message: "AsDto() is not allowed after FreeSql GroupBy. Alternatives: ① Call .AsDto().ToList() then group in-memory; ② Use FreeSql's native SELECT aggregation syntax."
+// Note: Items ① and ② in the error message are listed in parallel — they do not imply priority. Prefer ② (native aggregation) in practice.
 
-// ✓ 推荐 — FreeSql 原生聚合投影（SQL 侧完成 GROUP BY）
+// ✓ Recommended — FreeSql native aggregation projection (GROUP BY executed in SQL)
 var stats = fsql.Select<OrderEntity>()
     .GroupBy(a => a.Status)
     .ToList(a => new OrderStatsDto
@@ -126,46 +127,45 @@ var stats = fsql.Select<OrderEntity>()
         Total  = a.Sum(b => b.Amount)
     });
 
-// ⚠ 不推荐 — 先取内存再 LINQ 分组（仅在无法用 SQL 聚合表达时使用）
-// 需先把全量（或过滤后）明细物化到内存，失去 SQL 侧 GROUP BY 下推与索引加速
+// ⚠ Not recommended — In-memory grouping after full materialization (only use when SQL aggregation is impossible)
+// Requires loading full (or filtered) detail records into memory, losing SQL-side GROUP BY pushdown and index acceleration.
 var dtos = fsql.Select<OrderEntity>().AsDto().ToList<OrderDto>();
 var grouped = dtos.GroupBy(d => d.Status);
 ```
 
-> **设计原则**：AsDto 解决的是"实体→DTO 自动映射"问题（属性匹配、类型转换、嵌套导航、脱敏、自定义转换器）。聚合投影是"表达式→字段"问题，需要用户显式指定聚合函数和目标列，NCMapper 在此无自动化空间。两者职责不同，不互相替代。
+> **Design Principle**: `AsDto()` solves the “entity → DTO automatic mapping” problem (property matching, type conversion, nested navigation, data masking, custom converters). Aggregation projection solves the “expression → column” problem, requiring explicit specification of aggregate functions and target columns. NCMapper provides no automation here. These responsibilities are distinct and non-interchangeable.
 
-#### 树形投影（ToTreeList）
+#### Tree-Shaped Projection (`ToTreeList`)
 
-`ToTreeList<TTarget>()` / `ToTreeListAsync<TTarget>()` 直接生成树形 DTO 投影，无需先取实体树再递归 `Mapper.Map`：
+`ToTreeList<TTarget>()` / `ToTreeListAsync<TTarget>()` directly project hierarchical DTOs — no need to fetch an entity tree first and recursively call `Mapper.Map`:
 
 ```csharp
-// 自引用树 DTO：须含元素类型为自身的子集合导航属性
+// Self-referencing tree DTO: must declare a child collection navigation property whose element type is itself
 [MapFrom(typeof(MenuEntity))]
 public class MenuDto
 {
     public int Id { get; set; }
     public string Name { get; set; }
-    public List<MenuDto> Children { get; set; }   // 自引用子集合（树形必需）
+    public List<MenuDto> Children { get; set; }   // Self-referencing child collection (required for trees)
 }
 ```
 
-树形投影的可运行版本（链形态一致，演示类型对为 Wiki 树族）：
+Runnable tree-projection example (same fluent chain pattern; demo types correspond to Wiki hierarchy):
 
-[!code-csharp[ToTreeList 树形投影（自动 LEFT JOIN 父子关系 + MapList 组装树）](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToTreeList)]
+[!code-csharp[ToTreeList — Tree Projection (automatic LEFT JOIN for parent-child relationships + MapList for tree assembly)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToTreeList)]
 
-约束与兼容性：
+Constraints and Compatibility:
 
-- DTO 必须包含**自引用集合属性**（元素类型为 `TTarget` 自身），否则入口校验 `ValidateTreeDtoTarget` 报错；
-- 与 `Include` / `AsTreeCte` 兼容，`ApplyFreeSqlIncludes` 可自动补全导航；
-- 跨表 `[MapProperty]` 经 `Include` 补全后仍可用于树形节点。
+- The DTO **must declare a self-referencing collection property** (element type = `TTarget`); otherwise, entry validation `ValidateTreeDtoTarget` throws an error.
+- Compatible with `Include` / `AsTreeCte`; `ApplyFreeSqlIncludes` can auto-populate navigations.
+- Cross-table `[MapProperty]` declarations remain usable in tree nodes after being populated via `Include`.
 
-#### 字典投影（ToDictionary）
+#### Dictionary Projection (`ToDictionary`)
 
-`ToDictionary<TTarget>(keySelector)` / `ToDictionaryAsync<TTarget>(keySelector, ct)` 将投影结果组装为字典。`keySelector` 为 `Func<>`（内存执行，无需 SQL 翻译）：
+`ToDictionary<TTarget>(keySelector)` / `ToDictionaryAsync<TTarget>(keySelector, ct)` assemble projection results into a dictionary. `keySelector` is a `Func<>` executed in-memory (no SQL translation required):
 
-[!code-csharp[ToDictionary 字典投影可运行版本（keySelector 作用于源实体）](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToDictionary)]
+[!code-csharp[ToDictionary — Runnable Dictionary Projection (keySelector operates on source entity)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToDictionary)]
 
-#### AsDto 带映射转手
+#### AsDto with Mapping Transfer
 
-当 DTO 已标注 `[MapFrom]`（携带完整映射配置）时，AsDto 的终端方法走\*\*「原生终端方法 + Map / MapList」转手路径\*\*：直接调用 ORM 原生终端（如 FreeSql `ToList`、EFCore `ToListAsync`）取实体，再用 NCMapper 内存映射转手为 DTO。**该路径不走 `NeedsDegradation` 检测**，是确定性的高性能路径（仅当投影表达式不可翻译才降级，而带映射转手固定转手）。`ToList` / `First` / `ToPagedList` / `ToChunkDto` 等所有终端方法均支持此模式。
-
+When a DTO is annotated with `[MapFrom]` (carrying complete mapping configuration), the terminal methods of `AsDto` follow the **"native terminal method + Map / MapList" transfer path**: they directly invoke the ORM's native terminal methods (e.g., FreeSql’s `ToList`, EF Core’s `ToListAsync`) to retrieve entities, then perform in-memory mapping to DTOs using NCMapper. **This path bypasses the `NeedsDegradation` check**, making it a deterministic high-performance path (degradation occurs only when the projection expression cannot be translated—whereas mapping-based transfer is fixed and guaranteed). All terminal methods—including `ToList`, `First`, `ToPagedList`, and `ToChunkDto`—support this mode.

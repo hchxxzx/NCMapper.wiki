@@ -1,163 +1,160 @@
----
-wiki-id: how-to/infrastructure/validation
-涉及诊断码: NCMAP001, NCMAP002, NCMAP005, NCMAP018, NCMAP019, NCMAP032, NCMAP033, NCMAP034, NCMAP035, NCMAP036, NCMAP037, NCMAP099
-库版本: v1.0.0+
-更新时间: 2026-09-15
----
+# Validation and Diagnostics
 
-# 验证与诊断
+## Overview
 
-## 概述
+NCMapper provides two runtime diagnostic tools:  
+- `MapValidator` checks mapping property completeness.  
+- `MapTracer` outputs detailed diagnostic logs of the mapping process.  
 
-NCMapper 提供两个运行时诊断工具：`MapValidator` 检查映射属性完整性，`MapTracer` 输出映射过程的详细诊断日志。两者配合使用，可在开发阶段快速定位映射配置问题，在生产环境按需开启诊断。
+Used together, they enable rapid identification of mapping configuration issues during development and on-demand diagnostics in production environments.
 
-核心 API：`Mapper.Validate()` / `MapValidator.ValidateMapping(srcType, tgtType)` / `MapTracer.GloballyEnabled` / `MapTraceOptions.Enable()` + `MapTracer.Trace`
+Core APIs: `Mapper.Validate()` / `MapValidator.ValidateMapping(srcType, tgtType)` / `MapTracer.GloballyEnabled` / `MapTraceOptions.Enable()` + `MapTracer.Trace`
 
 ---
 
-## 1. MapValidator：属性完整性检查
+## 1. MapValidator: Property Completeness Validation
 
-### 用法
+### Usage
 
-[!code-csharp[扫描全部与验证单类型对](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateMapping)]
+[!code-csharp[Validate all types or a single type pair](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateMapping)]
 
-### 验证结果级别
+### Validation Result Levels
 
-| 级别 | 含义 | 典型场景 |
+| Level | Meaning | Typical Scenario |
 |---|---|---|
-| `OK` | 全部属性匹配 | 映射配置正确 |
-| `Warning` | 部分属性未匹配 | `[MapProperty]` 源类型不一致（NCMAP002） |
-| `Error` | 映射不可用 | 目标类型无公共构造函数、源类型不存在等 |
+| `OK` | All properties matched successfully | Mapping configuration is correct |
+| `Warning` | Some properties unmatched | Source type mismatch in `[MapProperty]` (NCMAP002) |
+| `Error` | Mapping is unavailable | Target type lacks a public constructor, source type does not exist, etc. |
 
-> **相关 API**：`MapValidationResult`——单个映射对的验证结果类型（含 `SourceType` / `TargetType` / `Level` / `MappedCount` / `TotalCount` / `UnmappedProperties` / `TypeMismatchProperties` / `Message` 等属性），即 `MapValidator.ValidateMapping(srcType, tgtType)` 的返回值与 `Mapper.Validate()` 列表的元素类型（源码锚：MapValidator.cs:30）。
+> **Related API**: `MapValidationResult` — the result type for a single type-pair validation (with properties such as `SourceType`, `TargetType`, `Level`, `MappedCount`, `TotalCount`, `UnmappedProperties`, `TypeMismatchProperties`, `Message`, etc.). It is both the return type of `MapValidator.ValidateMapping(srcType, tgtType)` and the element type of the list returned by `Mapper.Validate()` (source anchor: MapValidator.cs:30).
 
-### 用法
+### Usage
 
-[!code-csharp[全量扫描/限定程序集/单类型对验证](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
+[!code-csharp[Full scan / assembly-scoped validation / single type-pair validation](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
 
-**要点**：
+**Key Points**:
 
-- `Validate()` 扫描当前 AppDomain 所有程序集中标注了 `[MapFrom]` 的类型对
-- `Validate(params Assembly[])` 限定扫描范围
-- 结果按级别分类：OK / Warning / Error
-- `ValidateOrThrow()` 在有 Error 级别结果时抛 `MapConfigurationException`
+- `Validate()` scans all assemblies loaded in the current AppDomain for type pairs annotated with `[MapFrom]`.
+- `Validate(params Assembly[])` restricts scanning to specified assemblies.
+- Results are grouped by level: `OK` / `Warning` / `Error`.
+- `ValidateOrThrow()` throws `MapConfigurationException` if any `Error`-level result is present.
 
-### 验证报告输出
+### Validation Report Output
 
-[!code-csharp[验证结果打印报告](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
+[!code-csharp[Print validation report](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
 
 ---
 
-## 2. MapTracer：映射过程诊断
+## 2. MapTracer: Mapping Process Diagnostics
 
-### 用法
+### Usage
 
 ```csharp
-// 方式 1：全局开关
+// Approach 1: Global toggle
 MapTracer.GloballyEnabled = true;
 
 var dto = Mapper.Map<UserEntity, UserDto>(entity);
-// → 控制台输出每步映射细节：
+// → Console output showing each mapping step:
 //   [Map] UserEntity → UserDto
 //   [Property] Id: 1 → 1 (int → int)
 //   [Property] Name: "ZhangSan" → "ZhangSan" (string → string)
 //   [Property] Age: 30 → 30 (int → int)
-//   [Skip] Email: 源类型不匹配
+//   [Skip] Email: source type mismatch
 //   [Convert] Status: Active → "Active" (enum → string)
 
 MapTracer.GloballyEnabled = false;
 
-// 方式 2：重定向到 TextWriter
+// Approach 2: Redirect to TextWriter
 using var writer = new StreamWriter("trace.log");
 var opts = MapTraceOptions.Enable(writer);
 var report = MapTracer.Trace<UserEntity, UserDto>(entity, opts);
-// → trace.log 文件中写入映射关系报告（MapTracer.Enable 不存在，
-// 按调用 Trace 通过 MapTraceOptions.Enable + MapTracer.Trace 提供）
+// → Writes mapping trace report to trace.log file.
+// Note: MapTracer.Enable() does not exist; use MapTraceOptions.Enable() + MapTracer.Trace().
 ```
 
-**要点**：
+**Key Points**:
 
-- Trace 输出映射的每一步细节：属性匹配、类型转换、跳过原因
-- 生产环境默认关闭（有 ~15-20% 性能开销）
-- 可通过 `MapTraceOptions.Enable(TextWriter)` 重定向到文件
-- 适用于调试映射问题（如"为什么某属性没映射"）
+- Trace output shows every step of mapping: property matching, type conversion, skip reasons.
+- Disabled by default in production (incurs ~15–20% performance overhead).
+- Can redirect output to a file via `MapTraceOptions.Enable(TextWriter)`.
+- Ideal for debugging mapping issues (e.g., “Why wasn’t this property mapped?”).
 
-### Trace 输出内容
+### Trace Output Tags
 
-| 标签 | 含义 |
+| Tag | Meaning |
 |---|---|
-| `[Map]` | 类型对映射开始 |
-| `[Property]` | 属性映射成功（含源值→目标值、类型信息） |
-| `[Skip]` | 属性跳过（含原因：类型不匹配、MapIgnore 等） |
-| `[Convert]` | 类型转换（含转换方式：内置/Convert） |
-| `[Mask]` | 脱敏处理（含 Mask 类型） |
-| `[PostMap]` | PostMap 回调执行 |
+| `[Map]` | Start of type-pair mapping |
+| `[Property]` | Successful property mapping (includes source→target value and type info) |
+| `[Skip]` | Property skipped (reason: type mismatch, `[MapIgnore]`, etc.) |
+| `[Convert]` | Type conversion (built-in or via `Convert`) |
+| `[Mask]` | Data masking applied (includes mask type) |
+| `[PostMap]` | Execution of `PostMap` callback |
 
 ---
 
-### 2.1 LogCallback 与 Enable() 工厂
+### 2.1 LogCallback and Enable() Factory
 
-除全局开关和重定向到 TextWriter 外，MapTracer 还提供两种进阶用法。
+Beyond global toggling and `TextWriter` redirection, `MapTracer` supports two advanced usage patterns.
 
-**集成日志框架（LogCallback）**
+**Integrating with Logging Frameworks (LogCallback)**
 
-设置 `MapTracer.LogCallback` 后，所有 Trace 输出会同时写入该回调，可用于接入 ILogger / Serilog / NLog：
+Setting `MapTracer.LogCallback` causes all trace output to be forwarded to that callback — useful for integration with `ILogger`, Serilog, or NLog:
 
-[!code-csharp[LogCallback 接入日志框架（收集器形态）](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceLogCallback)]
+[!code-csharp[LogCallback integration with logging frameworks (collector pattern)](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceLogCallback)]
 
-**要点**：
+**Key Points**:
 
-- `LogCallback` 是 `static Action<string>?`，用 `volatile` 保证多线程可见性
-- 回调接收完整 Trace 报告文本（一次映射一条），适合转发到结构化日志
-- 回调仅在 Trace 实际启用（全局或 per-call）时触发
+- `LogCallback` is a `static Action<string>?`, declared `volatile` to ensure thread visibility.
+- The callback receives full trace report text per mapping (one line per mapping), suitable for structured logging.
+- Callbacks fire only when tracing is actually enabled (globally or per-call).
 
-**Enable() 工厂方法（不修改全局状态）**
+**Enable() Factory Method (No Global State Mutation)**
 
-`MapTraceOptions.Enable()` 创建一份「已启用」的 Trace 选项实例，不触碰全局 `GloballyEnabled`：
+`MapTraceOptions.Enable()` creates an *already-enabled* `MapTraceOptions` instance without modifying the global `GloballyEnabled` state:
 
-[!code-csharp[按调用捕获 Trace 报告（MapTracer.Trace）](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_PerCallOptions)]
+[!code-csharp[Capture trace report per call (MapTracer.Trace)](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_PerCallOptions)]
 
-**映射路径类型分类**：Trace 报告对每个属性标注映射方式，便于快速定位问题：
+**Mapping Path Classification**: Each property in the trace report is labeled with its mapping strategy, enabling quick root-cause analysis:
 
-| 标记 | 含义 |
+| Label | Meaning |
 |---|---|
-| `direct` | 同名同类型直接映射 |
-| `nested (A→B)` | 嵌套引用类型映射 |
-| `json (A↔B)` | IsFromJson 对象↔string 转换 |
-| `convert (A→B)` | 类型转换（内置 / Convert） |
-| `nullable→T` / `T→nullable` | 可空性转换 |
-| `skipped (MapIgnore)` | 被 `[MapIgnore]` 跳过 |
-| `skipped (source type ≠)` | 源类型不匹配跳过 |
-| `⚠️ source field 'x' not found` | 源字段不存在（与 NCMAP001 / NCMAP002 相关） |
+| `direct` | Direct mapping of same-named, same-typed properties |
+| `nested (A→B)` | Nested reference-type mapping |
+| `json (A↔B)` | `IsFromJson` object ↔ string conversion |
+| `convert (A→B)` | Type conversion (built-in or via `Convert`) |
+| `nullable→T` / `T→nullable` | Nullable conversion |
+| `skipped (MapIgnore)` | Skipped due to `[MapIgnore]` |
+| `skipped (source type ≠)` | Skipped due to source type mismatch |
+| `⚠️ source field 'x' not found` | Source field missing (related to NCMAP001 / NCMAP002) |
 
-> 💡 `ShowValues` 默认 `false`（CWE-209 修复）：开启后标注 `[Mask]` 的属性显示为 `[MASKED]` 而非原值，防止敏感数据泄露到日志。
+> 💡 `ShowValues` defaults to `false` (CWE-209 mitigation): When enabled, masked properties appear as `[MASKED]` instead of raw values, preventing sensitive data leakage into logs.
 
 ---
 
-## 3. MapException 与诊断码
+## 3. MapException and Diagnostic Codes
 
-NCMapper 的编译期诊断码（NCMAP 全码见[诊断规则](../../diagnostics/rules.md)）和运行时异常配合，提供完整的错误诊断链：
+NCMapper’s compile-time diagnostic codes (full list in [Diagnostic Rules](../../diagnostics/rules.md)) and runtime exceptions form a complete diagnostic chain.
 
-### 编译期诊断码
+### Compile-Time Diagnostic Codes
 
-| 诊断码 | 含义 | 级别 |
+| Code | Meaning | Severity |
 |---|---|---|
-| NCMAP001 | 源字段未找到（`[MapProperty]` 指定的源字段在源类型中不存在） | Warning |
-| NCMAP002 | `[MapProperty]` 目标属性类型与指定源字段类型不兼容（无法赋值） | Warning |
-| NCMAP005 | `[MapProperty(typeof(SubSource), "field")]` 指定的跨表字段在 SubSource 中不存在 | Warning |
-| NCMAP018 | 数组 `Contains` 在 net10 中不支持 | Warning |
-| NCMAP099 | 源生成器内部错误 | Warning |
-| NCMAP019 | 缺少 `[MapFrom]` 特性（标注映射特性但未标 `[MapFrom]`，SourceGen 不生成代码，运行时仍可用） | Info |
-| NCMAP032 | 更新期 init-only 目标属性跳过（仅创建路径可写） | Info |
-| NCMAP033 | `[Convert]` 反向默认不消费（按类型转换路径写入；如需反向自定义转换请标注 `[ConvertBack]`） | Info |
-| NCMAP034 | `[Mask]` 属性参与反向写回（脱敏值原样写回，有损） | Info |
-| NCMAP035 | `[Convert]`/`[ConvertBack]` 方法引用形态：锚定类型上不存在可访问的静态方法（DeclaredOnly 语义 + 可访问性白名单） | Error |
-| NCMAP036 | `[Convert]`/`[ConvertBack]` 方法引用形态：多个重载同时命中签名模板（歧义） | Error |
-| NCMAP037 | `[Convert]`/`[ConvertBack]` 方法引用形态：无任何重载命中四模板（签名不匹配） | Error |
+| NCMAP001 | Source field not found (`[MapProperty]` references a field absent from the source type) | Warning |
+| NCMAP002 | Incompatible target property type in `[MapProperty]` (assignment impossible) | Warning |
+| NCMAP005 | Cross-table field referenced via `[MapProperty(typeof(SubSource), "field")]` does not exist in `SubSource` | Warning |
+| NCMAP018 | `Contains` on arrays unsupported in net10 | Warning |
+| NCMAP099 | Internal source generator error | Warning |
+| NCMAP019 | Missing `[MapFrom]` attribute (mapping attributes present but no `[MapFrom]`; SourceGen emits no code, though runtime mapping still works) | Info |
+| NCMAP032 | Update-phase init-only target property skipped (writable only during creation path) | Info |
+| NCMAP033 | `[Convert]` reverse direction not consumed by default (conversion path written by type; use `[ConvertBack]` for custom reverse conversion) | Info |
+| NCMAP034 | `[Mask]` property participates in reverse write-back (masked value written back verbatim — lossy) | Info |
+| NCMAP035 | `[Convert]`/`[ConvertBack]` method reference: no accessible static method found on the anchored type (DeclaredOnly semantics + accessibility whitelist) | Error |
+| NCMAP036 | `[Convert]`/`[ConvertBack]` method reference: multiple overloads match signature template (ambiguity) | Error |
+| NCMAP037 | `[Convert]`/`[ConvertBack]` method reference: no overload matches any of the four templates (signature mismatch) | Error |
 
-> 完整诊断码列表见 [诊断码全索引](../../diagnostics/rules.md)。
+> Full diagnostic code index: [Diagnostic Code Index](../../diagnostics/rules.md).
 
-### 运行时异常
+### Runtime Exceptions
 
 ```csharp
 try
@@ -166,44 +163,44 @@ try
 }
 catch (MapException ex)
 {
-    // 映射过程中的异常（如类型不兼容、属性访问失败）
-    Console.WriteLine($"映射失败: {ex.Message}");
+    // Errors occurring during mapping execution (e.g., type incompatibility, property access failure)
+    Console.WriteLine($"Mapping failed: {ex.Message}");
 }
 catch (MapConfigurationException ex)
 {
-    // 配置错误（如 [Mask] 类型不实现 IMask）
-    Console.WriteLine($"配置错误: {ex.Message}");
+    // Configuration errors (e.g., `[Mask]` type does not implement `IMask`)
+    Console.WriteLine($"Configuration error: {ex.Message}");
 }
 ```
 
-| 异常类型 | 基类 | 触发场景 |
+| Exception Type | Base Class | Trigger Scenario |
 |---|---|---|
-| `MapException` | `InvalidOperationException` | 映射执行过程中的错误 |
-| `MapConfigurationException` | `MapException` | 配置错误（如 Mask 类型不实现 IMask） |
+| `MapException` | `InvalidOperationException` | Errors during mapping execution |
+| `MapConfigurationException` | `MapException` | Configuration errors (e.g., `[Mask]` type doesn’t implement `IMask`) |
 
 ---
 
-### 3.1 MapException 诊断属性
+### 3.1 MapException Diagnostic Properties
 
-`MapException` 携带三个诊断属性，便于在 `catch` 中精确定位失败位置：
+`MapException` carries three diagnostic properties to precisely locate failure points inside `catch` blocks:
 
-[!code-csharp[MapException 诊断三字段读取](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Infra_Validation_ExceptionFields)]
+[!code-csharp[Reading MapException's three diagnostic fields](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Infra_Validation_ExceptionFields)]
 
-| 属性 | 类型 | 含义 |
+| Property | Type | Meaning |
 |---|---|---|
-| `SourceType` | `Type?` | 映射源类型 |
-| `TargetType` | `Type?` | 映射目标类型 |
-| `PropertyName` | `string?` | 触发异常的属性名（可选，可能为 null） |
+| `SourceType` | `Type?` | Source type involved in the mapping |
+| `TargetType` | `Type?` | Target type involved in the mapping |
+| `PropertyName` | `string?` | Name of the property triggering the exception (optional; may be `null`) |
 
-**异常继承关系**：
+**Exception Inheritance Hierarchy**:
 
 ```
 InvalidOperationException
-    └── MapException                   （映射执行过程中的错误）
-            └── MapConfigurationException  （配置错误，如 [Mask] 类型不实现 IMask）
+    └── MapException                   (errors during mapping execution)
+            └── MapConfigurationException  (configuration errors, e.g., [Mask] type doesn’t implement IMask)
 ```
 
-**区分配置错误与运行时错误**：
+**Distinguishing Configuration vs. Runtime Errors**:
 
 ```csharp
 try
@@ -212,57 +209,55 @@ try
 }
 catch (MapConfigurationException ex)
 {
-    // 配置错误：检查 [MapFrom] / [MapProperty] / [Mask] 标注是否正确
-    Console.WriteLine($"[配置错误] {ex.Message}");
+    // Configuration error: verify correctness of [MapFrom], [MapProperty], [Mask], etc.
+    Console.WriteLine($"[Configuration Error] {ex.Message}");
 }
 catch (MapException ex)
 {
-    // 运行时错误：数据或类型转换失败
-    Console.WriteLine($"[运行时错误] {ex.Message}");
+    // Runtime error: data or type conversion failure
+    Console.WriteLine($"[Runtime Error] {ex.Message}");
 }
 ```
 
-> 由于 `MapConfigurationException` 继承自 `MapException`，应把 `MapConfigurationException` 的 `catch` 放在前面（更具体的异常优先）。
+> Since `MapConfigurationException` inherits from `MapException`, place its `catch` block *before* the base `MapException` handler (more specific exceptions first).
 
 ---
 
-## 4. 集成到 CI 验证
+## 4. Integration into CI Validation
 
-### 用法
+### Usage
 
-在 CI 流水线中自动验证所有映射完整性：
+Automatically validate mapping completeness in your CI pipeline:
 
 ```csharp
-// 编译后自动验证所有映射完整性
+// Validate all mappings after build
 var results = Mapper.Validate(typeof(Startup).Assembly);
 if (results.Any(r => r.Level == MapValidationLevel.Error))
     throw new InvalidOperationException("Mapping validation failed");
 
-// 或直接使用 ValidateOrThrow
+// Or use ValidateOrThrow directly
 Mapper.ValidateOrThrow();
 ```
 
-**要点**：
+**Key Points**:
 
-- CI 中调用 `Validate()` 或 `ValidateOrThrow()` 确保映射配置正确
-- 重点关注 Error 级别结果（Warning 可接受但建议修复）
-- 可结合 `PrintReport` 输出验证报告到 CI 日志
-
----
-
-## 5. MapTracer 与 DeepCopy 的配合
-
-启用 MapTracer 后，DeepCopy 的 Action 回调执行前会输出引用赋值风险警示：
-
-[!code-csharp[MapTracer 开关包裹 DeepCopy+Action 引用警告](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Infra_Tracer_DeepCopyProbe)]
+- Call `Validate()` or `ValidateOrThrow()` in CI to enforce correct mapping configuration.
+- Focus on `Error`-level results (`Warning`s are acceptable but recommended for remediation).
+- Combine with `PrintReport` to emit validation reports into CI logs.
 
 ---
 
-## 6. 映射关系可视化报告
+## 5. MapTracer and DeepCopy Integration
 
-NCMapper 源生成器可在编译期生成 Markdown 格式的映射关系报告，无需运行时依赖。
+When `MapTracer` is enabled, `DeepCopy`’s `Action` callback triggers a warning before execution, highlighting potential reference assignment risks:
 
-**开启方式**：在 csproj 中添加 MSBuild 属性：
+[!code-csharp[MapTracer-wrapped DeepCopy+Action reference warning](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Infra_Tracer_DeepCopyProbe)]
+
+## 6. Mapping Relationship Visualization Report
+
+The NCMapper source generator can produce a Markdown-formatted mapping relationship report at compile time, with no runtime dependencies.
+
+**How to enable**: Add the MSBuild property in your `.csproj` file:
 
 ```xml
 <PropertyGroup>
@@ -270,156 +265,164 @@ NCMapper 源生成器可在编译期生成 Markdown 格式的映射关系报告�
 </PropertyGroup>
 ```
 
-开启后，编译时在 `obj/Generated/` 目录生成 `NCMapperMappingReport.g.cs`，其中包含 `NCMapper.Generated.MappingReport.Report` 常量（Markdown 文本）：
+Once enabled, the compiler generates `NCMapperMappingReport.g.cs` under the `obj/Generated/` directory. This file contains the constant `NCMapper.Generated.MappingReport.Report`, which holds the Markdown report text:
 
 ```csharp
-// obj/Generated/NCMapperMappingReport.g.cs（节选）
+// obj/Generated/NCMapperMappingReport.g.cs (excerpt)
 namespace NCMapper.Generated
 {
     internal static class MappingReport
     {
-        internal const string Report = @"# NCMapper 映射关系报告
-映射对数量: 12
+        internal const string Report = @"# NCMapper Mapping Relationship Report
+Number of mapping pairs: 12
+
 
 ## UserEntity → UserDto
-| 源字段 | 目标字段 | 映射方式 | 备注 |
-|--------|---------|---------|------|
+| Source Field | Target Field | Mapping Method | Notes |
+|--------------|--------------|----------------|-------|
 | Id | Id | direct | |
 | Name | DisplayName | [MapProperty] rename | |
-| Address | AddressCity | navigation flatten | 自动推断导航属性 |
+| Address | AddressCity | navigation flatten | Navigation property inferred automatically |
 ...";
     }
 }
 ```
 
-**报告内容**：
+**Report contents**:
 
-- 每个 `[MapFrom]` 类型对的源→目标映射关系
-- 逐字段表格：源字段、目标字段、映射方式（`direct` / `[MapProperty] rename` / `navigation flatten` / `[Convert]` / `[Mask]` 等）、备注
-- 映射对总数统计
+- Source → target mapping relationships for each `[MapFrom]` type pair
+- Per-field table: source field, target field, mapping method (`direct` / `[MapProperty] rename` / `navigation flatten` / `[Convert]` / `[Mask]`, etc.), and notes
+- Total count of mapping pairs
 
-**要点**：
+**Key points**:
 
-- 该报告仅用于审查 / 文档生成，不参与运行时映射
-- 确定性构建：相同源码 + 相同编译器版本产生完全一致的输出（无时间戳），适合增量编译
-- 报告中的映射方式与 Trace 报告的路径分类口径一致
+- This report is intended solely for review and documentation generation; it does **not** participate in runtime mapping.
+- Deterministic builds: Identical source code + identical compiler version yields bit-for-bit identical output (no timestamps), making it suitable for incremental compilation.
+- The mapping method categories used in this report align precisely with those used in Trace reports.
 
 ---
 
-## 常见误用
 
-### 误用 1：生产环境长期开启 Trace
+## Common Misuses
+
+
+### Misuse 1: Enabling Trace Long-Term in Production
 
 ```csharp
-// ❌ 误用：生产环境开启 MapTracer
-MapTracer.GloballyEnabled = true;  // 性能开销 ~15-20%
-// 每次映射都输出详细诊断日志，严重影响性能
+// ❌ Misuse: Enabling MapTracer in production
+MapTracer.GloballyEnabled = true;  // Performance overhead ~15–20%
+// Detailed diagnostic logs emitted on every mapping — severely impacts performance
 
-// ✅ 正确：仅在调试/排查时临时开启
+// ✅ Correct: Enable only temporarily during debugging/troubleshooting
 if (env.IsDevelopment())
 {
     MapTracer.GloballyEnabled = true;
 }
-// 生产环境保持关闭
+// Keep disabled in production
 ```
 
-### 误用 2：忽略 Validate 的 Warning
+
+### Misuse 2: Ignoring Validate Warnings
 
 ```csharp
-// ❌ 误用：只看 Error，忽略 Warning
+// ❌ Misuse: Checking only for Errors, ignoring Warnings
 var results = Mapper.Validate();
 if (results.Any(r => r.Level == MapValidationLevel.Error))
     throw new InvalidOperationException("Mapping failed");
-// Warning 被忽略 → [MapProperty] 源类型不一致等问题未修复
+// Warnings ignored → issues like inconsistent source types in `[MapProperty]` remain unaddressed
 
-// ✅ 正确：Warning 也应修复
+// ✅ Correct: Treat Warnings as actionable items
 var hasIssues = results.Any(r => r.Level >= MapValidationLevel.Warning);
 if (hasIssues)
 {
     MapValidator.PrintReport(results, Console.Out, showOk: false);
-    // 人工审查后决定是否修复
+    // Manually review and decide whether to fix
 }
 ```
 
-### 误用 3：用 Trace 代替性能分析
+
+### Misuse 3: Using Trace Instead of Proper Performance Profiling
 
 ```csharp
-// ❌ 误用：用 MapTracer 分析性能
+// ❌ Misuse: Using MapTracer for performance analysis
 MapTracer.GloballyEnabled = true;
 var sw = Stopwatch.StartNew();
 var dto = Mapper.Map<UserEntity, UserDto>(entity);
 sw.Stop();
-// Trace 本身有 ~15-20% 开销，测量数据失真
+// Trace itself incurs ~15–20% overhead — measurements become inaccurate
 
-// ✅ 正确：性能分析时关闭 Trace，用 BenchmarkDotNet 等专业工具
+// ✅ Correct: Disable Trace during performance profiling; use professional tools like BenchmarkDotNet
 MapTracer.GloballyEnabled = false;
-// 使用 BenchmarkDotNet 或 Stopwatch（预热后）测量
+// Measure using BenchmarkDotNet or Stopwatch (after proper warmup)
 ```
 
 ---
 
-## 小结
 
-| 能力 | API | 特性 |
+## Summary
+
+| Capability | API | Characteristics |
 |---|---|---|
-| 全量验证 | `Mapper.Validate()` | 扫描所有 [MapFrom] 类型对 |
-| 范围验证 | `Mapper.Validate(Assembly[])` | 限定扫描范围 |
-| 单类型对验证 | `MapValidator.ValidateMapping(src, tgt)` | 检查特定类型对 |
-| 验证并抛异常 | `Mapper.ValidateOrThrow()` | 有 Error 时抛异常 |
-| 验证报告 | `MapValidator.PrintReport(results, writer, showOk)` | 格式化输出 |
-| 全局 Trace | `MapTracer.GloballyEnabled` | 开关，~15-20% 开销 |
-| 文件 Trace | `MapTraceOptions.Enable(TextWriter)` + `MapTracer.Trace` | 重定向到文件 |
-| 日志框架集成 | `MapTracer.LogCallback` | 接入 ILogger / Serilog / NLog |
-| 分析式 Trace | `MapTracer.Trace<T,S>(src, opts)` | 不执行映射，返回报告 |
-| 异常类型 | `MapException` / `MapConfigurationException` | 运行时诊断 |
-| 异常诊断属性 | `ex.SourceType` / `ex.TargetType` / `ex.PropertyName` | catch 中定位失败位置 |
-| 映射关系报告 | `<NCMapperGenerateReport>true</NCMapperGenerateReport>` | 编译期生成 Markdown |
+| Full validation | `Mapper.Validate()` | Scans all `[MapFrom]` type pairs |
+| Scoped validation | `Mapper.Validate(Assembly[])` | Restricts scanning scope |
+| Single-type-pair validation | `MapValidator.ValidateMapping(src, tgt)` | Validates a specific type pair |
+| Validation with exception throw | `Mapper.ValidateOrThrow()` | Throws exception if any `Error` is found |
+| Validation report formatting | `MapValidator.PrintReport(results, writer, showOk)` | Formatted output |
+| Global Trace toggle | `MapTracer.GloballyEnabled` | On/off switch; ~15–20% overhead |
+| File-based Trace | `MapTraceOptions.Enable(TextWriter)` + `MapTracer.Trace` | Redirects trace output to a file |
+| Logging framework integration | `MapTracer.LogCallback` | Integrates with `ILogger` / Serilog / NLog |
+| Analytical Trace | `MapTracer.Trace<T,S>(src, opts)` | Returns trace report *without* performing mapping |
+| Exception types | `MapException` / `MapConfigurationException` | Runtime diagnostics |
+| Exception diagnostic properties | `ex.SourceType` / `ex.TargetType` / `ex.PropertyName` | Locate failure point inside `catch` blocks |
+| Mapping relationship report | `<NCMapperGenerateReport>true</NCMapperGenerateReport>` | Generated at compile time as Markdown |
 
 ---
 
-## 配套示例
+
+## Companion Examples
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 602
 ```
 
-核心示例源码（单点同源，`dotnet run --scenario` 可运行验证）：
+Core example source code (single-point, same-source; runnable via `dotnet run --scenario` for verification):
 
-[!code-csharp[全量验证](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios)]
+[!code-csharp[Full validation](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios)]
 
-[!code-csharp[全量验证 · ValidateAll](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
+[!code-csharp[Full validation · ValidateAll](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
 
-[!code-csharp[全量验证 · ValidateMapping](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateMapping)]
+[!code-csharp[Full validation · ValidateMapping](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateMapping)]
 
-[!code-csharp[全量验证 · ValidateOrThrowDemo](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateOrThrowDemo)]
+[!code-csharp[Full validation · ValidateOrThrowDemo](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateOrThrowDemo)]
 
-[!code-csharp[全量验证 · ValidateAssembly](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAssembly)]
+[!code-csharp[Full validation · ValidateAssembly](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAssembly)]
 
-[!code-csharp[全量验证 · MapNullSource](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_MapNullSource)]
+[!code-csharp[Full validation · MapNullSource](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_MapNullSource)]
 
-[!code-csharp[全量验证 · TraceMapping](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceMapping)]
+[!code-csharp[Full validation · TraceMapping](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceMapping)]
 
-[!code-csharp[全量验证 · TraceToWriter](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceToWriter)]
+[!code-csharp[Full validation · TraceToWriter](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceToWriter)]
 
-[!code-csharp[全量验证 · TraceLogCallback](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceLogCallback)]
+[!code-csharp[Full validation · TraceLogCallback](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceLogCallback)]
 
-[!code-csharp[全量验证 · TraceOptionsFactory](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceOptionsFactory)]
+[!code-csharp[Full validation · TraceOptionsFactory](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceOptionsFactory)]
 
-[!code-csharp[全量验证 · ToggleValidationSwitch](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ToggleValidationSwitch)]
+[!code-csharp[Full validation · ToggleValidationSwitch](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ToggleValidationSwitch)]
 
-[!code-csharp[全量验证 · PrintReportToWriters](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_PrintReportToWriters)]
+[!code-csharp[Full validation · PrintReportToWriters](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_PrintReportToWriters)]
 
-[!code-csharp[全量验证 · DiagnoseError](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_DiagnoseError)]
+[!code-csharp[Full validation · DiagnoseError](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_DiagnoseError)]
 
-[!code-csharp[全量验证 · Run](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_Run)]
+[!code-csharp[Full validation · Run](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_Run)]
 
-代码见 `samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs`，涵盖 Validate/ValidateMapping/ValidateOrThrow/TraceToWriter/TraceLogCallback 等子场景。
+Source code resides in `samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs`, covering sub-scenarios such as `Validate`, `ValidateMapping`, `ValidateOrThrow`, `TraceToWriter`, `TraceLogCallback`, and more.
 
 ---
 
-## 进一步阅读
 
-- 相关篇目：[DI 集成](di.md) · [Pipeline](pipeline.md) · [诊断码全索引](../../diagnostics/rules.md)
-- 技术文档深挖：[映射验证](../../explanation/validation.md) §12
-- 验证源码：`src/NCMapper/MapValidator.cs` · `src/NCMapper/MapTracer.cs`
+## Further Reading
+
+- Related topics: [DI Integration](di.md) · [Pipeline](pipeline.md) · [Complete Diagnostic Code Index](../../diagnostics/rules.md)
+- In-depth technical documentation: [Mapping Validation](../../explanation/validation.md) §12
+- Validation source code: `src/NCMapper/MapValidator.cs` · `src/NCMapper/MapTracer.cs`

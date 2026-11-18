@@ -1,112 +1,105 @@
----
-wiki-id: how-to/deep-copy/deep-copy
-涉及诊断码: （无）
-库版本: v1.0.0+
-更新时间: 2026-09-29
----
+# Deep Copy
 
-# 深拷贝
+## Overview
 
-## 概述
+Deep copy in NCMapper is driven by `Mapper.DeepCopy<T>(src)`. The actual execution is split into two layers, with the framework automatically routing based on type — no manual selection required:
 
-NCMapper 的深拷贝由 `Mapper.DeepCopy<T>(src)` 驱动，实际执行分为两层，框架按类型自动路由，用户无需手动选择：
+- **Layer 1 · Source Generator First (Optimal Path)**: If the type is annotated with `[MapFrom]` (and the source generator has generated a deep-copy delegate for it), the compiled-time-generated dedicated delegate is invoked directly, **bypassing the runtime provider**. Typical performance: ~179 ns/op (net10.0 Linux). This is the fastest path available.
+- **Layer 2 · Runtime Strategy Fallback**: When no source-generated delegate exists, the call is forwarded to the strategy provider referenced by `DeepCopyProviderBase.Current`, which is determined by the `DeepCopyStrategy` enum (default: `Fast`).
 
-- **层 1 · 源生成器优先（最优路径）**：若类型标记了 `[MapFrom]`（源生成器为其生成了深拷贝委托），则直接调用编译期生成的专用委托，**绕过运行时 Provider**，典型 ~179ns/op（net10.0 Linux 口径），是所有路径中最快的。
-- **层 2 · 运行时策略回退**：无源生成委托时，转发到 `DeepCopyProviderBase.Current` 指向的策略 Provider（由 `DeepCopyStrategy` 枚举决定，默认 `Fast`）。
+Thus, “the default strategy is `Fast`” holds **only when the type does *not* carry `[MapFrom]`**; types marked with `[MapFrom]` always take the faster source-generator path, regardless of the `DeepCopyStrategy` configuration.
 
-因此"默认策略是 Fast"仅在**类型未带 `[MapFrom]`** 的前提下成立；带 `[MapFrom]` 的类型永远走更快的源生成路径，与 `DeepCopyStrategy` 配置无关。
-
-核心 API：`Mapper.DeepCopy<T>(src)` / `Mapper.DeepCopy<T>(src, Action)`
+Core APIs: `Mapper.DeepCopy<T>(src)` / `Mapper.DeepCopy<T>(src, Action)`
 
 ---
 
-## 1. 基础深拷贝
+## 1. Basic Deep Copy
 
-### 用法
+### Usage
 
-创建源对象的完全独立副本，包括嵌套引用类型。
+Creates a fully independent copy of the source object, including all nested reference types.
 
-[!code-csharp[深拷贝嵌套引用类型全量复制](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
+[!code-csharp[Deep copy of nested reference types — full replication](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
 
-**要点**：
+**Key points**:
 
-- 深拷贝创建完全独立的对象图，包括所有嵌套引用类型
-- 值类型和 string 直接复制（值语义）
-- 集合类型递归深拷贝每个元素
+- Deep copy produces a completely independent object graph, including all nested reference types.
+- Value types and `string` are copied by value (value semantics).
+- Collection types recursively deep-copy each element.
 
 ---
 
-## 2. 带 Action 回调
+## 2. Deep Copy with Action Callback
 
-[!code-csharp[深拷贝 + Action 回调](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
+[!code-csharp[Deep copy + Action callback](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
 
-> ⚠️ **引用赋值陷阱**：action 同时接收 `src` 和 `tgt` 两个参数。在 action 中将 `src` 的引用类型属性直接赋值给 `tgt`（如 `tgt.Address = src.Address`）会**破坏深拷贝语义**，导致 `tgt` 与 `src` 共享同一引用对象，后续对一方的修改将影响另一方。
+> ⚠️ **Reference Assignment Pitfall**: The `Action` receives both `src` and `tgt` parameters. Assigning a reference-type property from `src` directly to `tgt` inside the action (e.g., `tgt.Address = src.Address`) **violates deep-copy semantics**, causing `tgt` and `src` to share the same referenced object — subsequent modifications to either will affect the other.
 >
-> **正确做法**：action 中应仅修改 `tgt` 的值类型字段或字符串；若需传递引用属性，应对其再次调用 `Mapper.DeepCopy` 创建独立副本：
+> **Correct approach**: Within the action, only mutate value-type fields or strings on `tgt`. To propagate a reference-type property, explicitly invoke `Mapper.DeepCopy` again:
 > ```csharp
 > var copy = Mapper.DeepCopy(original, (src, tgt) =>
 > {
 >     tgt.Name = $"[COPY] {src.Name}";
->     tgt.Address = Mapper.DeepCopy(src.Address!);  // ✅ 对引用属性再次 DeepCopy
->     // tgt.Address = src.Address;                // ❌ 破坏深拷贝
+>     tgt.Address = Mapper.DeepCopy(src.Address!);  // ✅ Re-deep-copy the reference property
+>     // tgt.Address = src.Address;                // ❌ Breaks deep-copy semantics
 > });
 > ```
 >
-> 启用 `MapTracer.GloballyEnabled = true` 后，action 执行前会输出引用赋值风险警示，便于调试时发现问题。
+> When `MapTracer.GloballyEnabled = true`, a warning about risky reference assignments is emitted before the action executes — helpful for debugging.
 
 ---
 
-## 3. 三种策略对比
+## 3. Strategy Comparison
 
-深拷贝策略由 `DeepCopyStrategy` 枚举定义，共三个枚举值，默认 `Fast`：
+Deep-copy strategies are defined by the `DeepCopyStrategy` enum, with three values (default: `Fast`):
 
-| 枚举值 | 对应 Provider 类型 | 语义 |
+| Enum Value | Corresponding Provider Type | Semantics |
 | --- | --- | --- |
-| `DeepCopyStrategy.Fast` | `FastDeepCopyProvider` | 默认（无 `[MapFrom]` 类型时），支持循环引用，Acyclic 零检测快路径 |
-| `DeepCopyStrategy.ExpressionTree` | `ExpressionTreeDeepCopyProvider` | 含完整循环引用检测，支持 DAG 共享引用保持 |
-| `DeepCopyStrategy.Json` | `JsonDeepCopyProvider` | JSON 序列化中转兜底，不支持循环引用 |
+| `DeepCopyStrategy.Fast` | `FastDeepCopyProvider` | Default (for types *without* `[MapFrom]`); supports cyclic references; uses zero-overhead fast path for acyclic graphs |
+| `DeepCopyStrategy.ExpressionTree` | `ExpressionTreeDeepCopyProvider` | Full cyclic-reference detection; preserves shared references in DAGs |
+| `DeepCopyStrategy.Json` | `JsonDeepCopyProvider` | JSON serialization round-trip fallback; **does not support cyclic references** |
 
-> 📌 **概念澄清**：`Fast` 策略内部会对类型图进行 **Acyclic / Cyclic / Unknown** 三值分类（决定走零检测快路径还是完整检测），这是 `Fast` 策略的**实现细节**，与上面三个"策略枚举值"是两个不同层级的概念，请勿混淆。
+> 📌 **Concept Clarification**: Internally, the `Fast` strategy classifies type graphs into a **three-valued taxonomy** (`Acyclic` / `Cyclic` / `Unknown`) to decide whether to use the zero-detection fast path or full detection. This is an **implementation detail** of the `Fast` strategy — distinct from the top-level strategy enum values. Do not conflate them.
 
-| 策略 | 性能 | 循环引用 | 适用场景 |
+| Strategy | Performance | Cyclic References | Use Case |
 |---|---|---|---|
-| Fast（默认，条件分发） | 无环 ~401ns（Acyclic 快路径）/ 有环：转发基类完整检测（任意环长） | 支持（Acyclic 零检测 + Cyclic 完整检测） | 默认首选；不保持 DAG 共享引用 |
-| ExpressionTree | ~409ns | 任意环长 | 需要 DAG 共享引用保持 |
-| JSON | ~1697ns | 不支持 | 兼容性兜底（序列化+反序列化） |
+| `Fast` (default, conditional dispatch) | Acyclic: ~401 ns (fast path) / Cyclic: delegates to base-class full detection (any cycle length) | Supported (`Acyclic`: zero-detection fast path; `Cyclic`/`Unknown`: full detection) | Default choice; *does not preserve DAG shared references* |
+| `ExpressionTree` | ~409 ns | Any cycle length | Required when DAG shared-reference preservation is needed |
+| `JSON` | ~1697 ns | Not supported | Compatibility fallback (serialization + deserialization) |
 
-> **测试环境说明**：本节性能数值为 2026-10-07 Linux 全量基准跑批实测（net10.0，Intel Xeon Silver 4314 / Ubuntu 24.04.5 LTS / BenchmarkDotNet 0.14.0，源生成器深拷贝同口径 ~179ns）。性能数值随测试机 CPU / OS / .NET 版本差异较大，此处仅供量级与路径间相对差距参考。
+> **Benchmark Environment Note**: Performance figures in this section reflect full-scale benchmark runs conducted on 2026-10-07 under Linux (net10.0, Intel Xeon Silver 4314 / Ubuntu 24.04.5 LTS / BenchmarkDotNet 0.14.0). Source-generator deep copy (same measurement baseline): ~179 ns. Absolute numbers vary significantly across CPU/OS/.NET versions — these values serve only as relative magnitude and path-comparison guidance.
 
-> ⚠ **DAG 共享引用**：Fast 路径现在基于编译期/首编译的三值分类（Acyclic/Cyclic/Unknown）条件分发。**Acyclic 类型**的 DAG 共享引用为"逐处独立复制"（每个共享节点独立复制）。如需保留 DAG 共享引用，请改用 `ExpressionTreeDeepCopyProvider`。
+> ⚠ **DAG Shared References**: The `Fast` path now performs conditional dispatch based on compile-time or first-run three-valued classification (`Acyclic`/`Cyclic`/`Unknown`). For **`Acyclic` types**, DAG shared references are *copied independently at each occurrence*. To retain shared references in DAGs, use `ExpressionTreeDeepCopyProvider`.
 
-### 切换策略
+### Switching Strategies
 
-通过 `DeepCopyProviderBase.Current` 切换全局策略。也可经 `NCMapperOptions.DeepCopyStrategy` 属性或 appsettings.json 的 `DeepCopyStrategy` 键（字符串值 `Fast` / `ExpressionTree` / `Json`，默认 `Fast`）配置，二者等价——`NCMapperOptions.Apply()` 会把枚举映射到 `DeepCopyProviderBase.Current`：
+Switch globally via `DeepCopyProviderBase.Current`. Alternatively, configure via `NCMapperOptions.DeepCopyStrategy` property or the `DeepCopyStrategy` key in `appsettings.json` (string values: `"Fast"` / `"ExpressionTree"` / `"Json"`, default `"Fast"`). Both are equivalent — `NCMapperOptions.Apply()` maps the enum to `DeepCopyProviderBase.Current`:
 
-[!code-csharp[深拷贝策略切换：ExpressionTree 策略](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
-[!code-csharp[深拷贝策略切换：JSON 策略（工厂属性）](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
+[!code-csharp[Deep copy strategy switch: ExpressionTree](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
+[!code-csharp[Deep copy strategy switch: JSON (factory property)](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
 
-**要点**：
+**Key points**:
 
-- 策略切换是全局的，影响后续所有 `Mapper.DeepCopy` 调用
-- 切换后记得恢复原策略（典型的 try/finally 模式）
-- `FastDeepCopyProvider` 是默认策略（仅对**无 `[MapFrom]` 类型**生效），对类型图进行三值分类（Acyclic/Cyclic/Unknown）条件分发：
-  - **Acyclic**：零检测快路径（~401ns）；环形缓冲仅作分类假阴性兜底（环长 ≤ 8），正常不命中
-  - **Cyclic/Unknown**：转发基类完整检测（CycleCache + record 占位，任意环长）
-  - **Fast 现已完整支持循环引用**，无需为"处理自引用/环"而改用 `ExpressionTree`；两者能力差异仅在 DAG 共享引用语义（见下）
-- `ExpressionTreeDeepCopyProvider` 含完整循环引用检测（任意环长），且**保持 DAG 共享引用**；Fast 的 Acyclic 路径为性能将共享节点逐处独立复制（共享节点逐处独立复制）
+- Strategy switching is global and affects all subsequent `Mapper.DeepCopy` calls.
+- Always restore the original strategy after temporary changes (e.g., using `try`/`finally`).
+- `FastDeepCopyProvider` is the default strategy (**applies only to types *without* `[MapFrom]`**) and performs three-valued classification (`Acyclic`/`Cyclic`/`Unknown`) for conditional dispatch:
+  - **`Acyclic`**: Zero-detection fast path (~401 ns); circular buffer used only as false-negative fallback (cycle length ≤ 8), rarely triggered.
+  - **`Cyclic`/`Unknown`**: Delegates to base-class full detection (using `CycleCache` + record placeholders; handles any cycle length).
+  - **`Fast` now fully supports cyclic references** — there’s no need to switch to `ExpressionTree` solely to handle self-references or cycles. The sole functional difference lies in DAG shared-reference semantics (see below).
+- `ExpressionTreeDeepCopyProvider` includes full cyclic-reference detection (any cycle length) and **preserves DAG shared references**; `Fast`’s `Acyclic` path copies shared nodes independently per occurrence (performance-optimized).
 
-> ⚠️ MaxRecursionDepth：通过 `DeepCopyContext` 控制递归深度上限，防止无限递归栈溢出。
+> ⚠️ `MaxRecursionDepth`: Controlled via `DeepCopyContext` to prevent stack overflow from infinite recursion.
 
 ```mermaid
 flowchart TD
-    Start[Mapper.DeepCopy&#60;T&#62;&#40;src&#41;] --> HasGen{类型带 [MapFrom]<br/>有源生成委托?}
-    HasGen -->|是| Gen[源生成器深拷贝 ~179ns<br/>编译期委托，最高优先]
-    HasGen -->|否| Cls{Fast 策略下<br/>类型图三值分类}
-    Cls -->|Acyclic| FastAcyclic[Fast 零检测快路径 ~401ns]
-    Cls -->|Cyclic / Unknown| FastFull[Fast 完整检测<br/>转发基类，任意环长]
-    Start -->|策略=ExprTree| Expr[ExpressionTreeDeepCopyProvider ~409ns<br/>保持 DAG 共享]
-    Start -->|策略=JSON| Json[JsonDeepCopyProvider ~1697ns<br/>不支持循环引用]
-    Gen --> End[返回独立副本]
+    Start[Mapper.DeepCopy<T>(src)] --> HasGen{Type has [MapFrom]<br/>and source-generated delegate?}
+    HasGen -->|Yes| Gen[Source-generator deep copy ~179ns<br/>Compile-time delegate, highest priority]
+    HasGen -->|No| Cls{Under Fast strategy:<br/>Three-valued type-graph classification}
+    Cls -->|Acyclic| FastAcyclic[Fast zero-detection fast path ~401ns]
+    Cls -->|Cyclic / Unknown| FastFull[Fast full detection<br/>Delegates to base class, any cycle length]
+    Start -->|Strategy=ExprTree| Expr[ExpressionTreeDeepCopyProvider ~409ns<br/>Preserves DAG shared references]
+    Start -->|Strategy=JSON| Json[JsonDeepCopyProvider ~1697ns<br/>No cyclic-reference support]
+    Gen --> End[Return independent copy]
     FastAcyclic --> End
     FastFull --> End
     Expr --> End
@@ -115,174 +108,169 @@ flowchart TD
 
 ---
 
-## 常见误用
+## Common Misuses
 
-### 误用 1：认为 DeepCopy 等效于 MemberwiseClone
-
-```csharp
-// ❌ 误解：DeepCopy 不是浅拷贝
-// DeepCopy 递归复制所有嵌套引用类型，创建完全独立的对象图
-
-// ✅ DeepCopy 是深拷贝，MemberwiseClone 是浅拷贝（只复制根对象引用）
-```
-
-### 误用 2：需要 DAG 共享引用保持时使用 Fast 策略
-
-[!code-csharp[DAG 共享引用保持：切换 ExpressionTreeDeepCopyProvider](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
-
-### 误用 3：action 中将 source 的引用属性直接赋值给 copy
+### Misuse 1: Assuming `DeepCopy` Is Equivalent to `MemberwiseClone`
 
 ```csharp
-// ❌ 误用：action 中直接赋值 source 的引用属性，破坏深拷贝
-var copy = Mapper.DeepCopy(order, (src, tgt) =>
-{
-    tgt.Customer = src.Customer;  // copy.Customer 现在指向 src.Customer 同一对象
-    tgt.Items = src.Items;        // 集合引用共享
-});
-// 后果：修改 copy.Customer.Address 会影响 src.Customer.Address
+// ❌ Misconception: DeepCopy is *not* a shallow copy
+// DeepCopy recursively copies *all* nested reference types, producing a fully independent object graph
 
-// ✅ 正确：action 中仅修改值类型字段；引用属性用 DeepCopy 创建独立副本
+// ✅ DeepCopy is deep copy; MemberwiseClone is shallow copy (copies root object references only)
+```
+
+### Misuse 2: Using `Fast` Strategy When DAG Shared-Reference Preservation Is Required
+
+[!code-csharp[DAG shared-reference preservation: switch to ExpressionTreeDeepCopyProvider](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
+
+### Misuse 3: Directly Assigning Source’s Reference Properties Inside `Action`
+
+```csharp
+// ❌ Misuse: Direct assignment of source’s reference properties inside action breaks deep copy
 var copy = Mapper.DeepCopy(order, (src, tgt) =>
 {
-    tgt.Status = "Copied";                         // 值类型，安全
-    tgt.Customer = Mapper.DeepCopy(src.Customer!);  // 引用属性再次 DeepCopy
+    tgt.Customer = src.Customer;  // copy.Customer now points to the *same* object as src.Customer
+    tgt.Items = src.Items;        // Collection reference is shared
+});
+// Consequence: Modifying copy.Customer.Address affects src.Customer.Address
+
+// ✅ Correct: Modify only value-type fields in action; deep-copy reference properties explicitly
+var copy = Mapper.DeepCopy(order, (src, tgt) =>
+{
+    tgt.Status = "Copied";                         // Value type — safe
+    tgt.Customer = Mapper.DeepCopy(src.Customer!);  // Deep-copy the reference property
 });
 ```
 
-> 💡 启用 `MapTracer.GloballyEnabled = true` 可在 action 执行前输出警示，帮助发现此陷阱。
+> 💡 Enabling `MapTracer.GloballyEnabled = true` emits warnings before action execution to help detect this pitfall.
 
 ---
 
-## 4. 集合深拷贝
+## 4. Collection Deep Copy
 
-深拷贝自动递归处理集合类型的每个元素：
+Deep copy automatically and recursively processes every element in collection types:
 
 ```csharp
-// List 深拷贝
+// List deep copy
 var list = new List<UserEntity>
 {
     new() { Id = 1, Name = "Alice", Address = new Address { City = "Beijing" } },
     new() { Id = 2, Name = "Bob", Address = new Address { City = "Shanghai" } },
 };
 var copyList = Mapper.DeepCopy(list);
-// copyList 是新的 List<UserEntity>
-// 每个元素都是独立副本（包括 Address 嵌套对象）
+// copyList is a new List<UserEntity>
+// Each element is an independent copy (including nested Address objects)
 
 copyList[0].Name = "Modified";
 copyList[0].Address.City = "Guangzhou";
-// list[0].Name == "Alice"（不受影响）
-// list[0].Address.City == "Beijing"（嵌套对象也独立）
+// list[0].Name == "Alice" (unaffected)
+// list[0].Address.City == "Beijing" (nested object also independent)
 
-// Dictionary 深拷贝
+// Dictionary deep copy
 var dict = new Dictionary<string, UserEntity>
 {
     ["k1"] = new() { Id = 10, Name = "Dict-A" },
     ["k2"] = new() { Id = 20, Name = "Dict-B" },
 };
 var copyDict = Mapper.DeepCopy(dict);
-// copyDict 是新的 Dictionary，Key 和 Value 都是独立副本
+// copyDict is a new Dictionary; both keys and values are independent copies
 
-// HashSet 深拷贝
+// HashSet deep copy
 var set = new HashSet<UserEntity>
 {
     new() { Id = 1, Name = "A" },
     new() { Id = 2, Name = "B" },
 };
 var copySet = Mapper.DeepCopy(set);
-// copySet 是新的 HashSet<UserEntity>，元素独立
+// copySet is a new HashSet<UserEntity>; elements are independent
 ```
 
-**要点**：
+**Key points**:
 
-- List / Dictionary / HashSet / Queue / Stack 等集合类型自动递归深拷贝
-- 集合本身创建新实例，每个元素走深拷贝逻辑
-- 嵌套集合（如 `List<List<T>>`）递归处理每一层
+- Collection types such as `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` are automatically and recursively deep-copied.
+- The collection itself is instantiated anew; each element undergoes deep-copy logic.
+- Nested collections (e.g., `List<List<T>>`) are processed recursively at every level.
 
 ---
 
-## 5. 深拷贝与浅拷贝对比
+## 5. Deep Copy vs. Shallow Copy
 
-| 维度 | `Mapper.DeepCopy` | `MemberwiseClone` |
+| Dimension | `Mapper.DeepCopy` | `MemberwiseClone` |
 |---|---|---|
-| 根对象 | 新实例 | 新实例 |
-| 值类型字段 | 独立副本 | 独立副本 |
-| string 字段 | 独立副本（string 不可变，等效共享） | 共享引用 |
-| 引用类型字段 | **递归深拷贝**（独立副本） | **共享引用** |
-| 集合字段 | 递归深拷贝每个元素 | 共享引用 |
-| 嵌套对象 | 完全独立的对象图 | 与源对象共享 |
-| 循环引用 | ExpressionTree 策略支持 | 不支持（会循环） |
-| 性能 | 无环 ~401ns（Fast Acyclic）/ 有环转发基类完整检测（Fast）/ ~409ns（ExprTree）/ ~179ns（源生成器，最优；均为 net10.0 Linux 口径） | ~5-10ns |
+| Root object | New instance | New instance |
+| Value-type fields | Independent copy | Independent copy |
+| `string` fields | Independent copy (`string` is immutable — sharing is semantically equivalent) | Shared reference |
+| Reference-type fields | **Recursive deep copy** (independent copy) | **Shared reference** |
+| Collection fields | Recursive deep copy of each element | Shared reference |
+| Nested objects | Fully independent object graph | Shared with source object |
+| Cyclic references | Supported (via `ExpressionTree` strategy) | Not supported (causes infinite loop) |
+| Performance | Acyclic: ~401 ns (`Fast` Acyclic) / Cyclic: delegates to full detection (`Fast`) / ~409 ns (`ExpressionTree`) / ~179 ns (source generator, optimal; all net10.0 Linux) | ~5–10 ns |
 
 ```csharp
-// 浅拷贝：MemberwiseClone
-var shallow = entity; // 实际无法直接调用 MemberwiseClone（protected）
-// 引用类型字段共享 → 修改 shallow.Address.City 会影响 entity
+// Shallow copy: MemberwiseClone
+var shallow = entity; // Cannot call MemberwiseClone directly (it's protected)
+// Reference-type fields are shared → modifying shallow.Address.City affects entity
 
-// 深拷贝：Mapper.DeepCopy
+// Deep copy: Mapper.DeepCopy
 var deep = Mapper.DeepCopy(entity);
-// 引用类型字段独立 → 修改 deep.Address.City 不影响 entity
+// Reference-type fields are independent → modifying deep.Address.City does *not* affect entity
 ```
 
 ---
 
-## 6. AOT 回退行为（NativeAOT 部署须知）
+## 6. AOT Fallback Behavior (NativeAOT Deployment Notes)
 
->源生成器在两类场景下会回退到运行时深拷贝，
-> 触发 IL2026/IL3050 警告（已由生成代码中的精确 `#pragma` 抑制并附原因注释）。
-> 本节说明 AOT 下触发回退时的**实际行为**与规避方式。
+> The source generator falls back to runtime deep copy in two scenarios,  
+> triggering IL2026/IL3050 warnings (suppressed in generated code via precise `#pragma` directives with explanatory comments).  
+> This section documents the **actual behavior** and mitigation strategies when fallback occurs under AOT.
 
-### 6.1 P5b：循环引用回退（安全机制，不可规避）
+### 6.1 P5b: Circular Reference Fallback (Safety Mechanism, Not Bypassable)
 
-`record` 类型 + 循环引用图的组合**无法**由源生成器深拷贝：record 的构造器路径无法在
-`new T(...)` 前预登记目标对象，循环引用会导致无限递归。检测到该场景时生成代码回退到
-运行时 `DeepCopyRuntimeOnly`（基于 ConditionalWeakTable，支持 record 循环引用检测）。
+The combination of `record` types and cyclic reference graphs **cannot** be deep-copied by the source generator: a `record`’s constructor path cannot pre-register the target object before `new T(...)`, and circular references would cause infinite recursion. When this scenario is detected, generated code falls back to `DeepCopyRuntimeOnly` at runtime (which uses `ConditionalWeakTable` and supports cycle detection for `record`s).
 
-- **AOT 下行为**：回退路径调用运行时反射，`RequiresUnreferencedCode`/`RequiresDynamicCode`
-  警告已被抑制——**但运行时反射在裁剪/AOT 下可能失败**（成员被裁剪或动态代码不可用）。
-- **规避方式**：
-  - 优先使用**无参构造器类型**（走生成代码路径，零反射）；
-  - record 类型务必保持**无环图**（编译期分类 Acyclic，免回退）；
-  - 确需 record + 环：改走 `DeepCopyProviderBase.Current.DeepCopy` 并手动保留反射所需成员
-    （如 `[DynamicallyAccessedMembers]`），或在运行时 Provider 未裁剪场景下使用。
+- **Behavior under AOT**: The fallback path invokes runtime reflection; `RequiresUnreferencedCode`/`RequiresDynamicCode` warnings have been suppressed — **but runtime reflection may fail under trimming/AOT** (members may be trimmed or dynamic code may be unavailable).
+- **Mitigation strategies**:
+  - Prefer **parameterless-constructor types** (to stay on the generated-code path, zero reflection);
+  - Ensure `record` types maintain an **acyclic graph** (classified as `Acyclic` at compile time, avoiding fallback);
+  - If `record` + cycles are truly required: use `DeepCopyProviderBase.Current.DeepCopy` and manually preserve reflection-required members (e.g., via `[DynamicallyAccessedMembers]`), or rely on runtime providers in untrimmed environments.
 
-### 6.2 P5c：编译失败兜底（理论路径）
+### 6.2 P5c: Compilation Failure Fallback (Theoretical Path)
 
-目标类型无法编译生成（如无可解析构造器）时回退到运行时。正常类型不会触发；
-触发即说明类型形态超出生成器能力边界，建议调整类型设计（改用无参构造器 + 可写属性）。
+When the target type cannot be compiled into generator code (e.g., no resolvable constructor), the system falls back to runtime deep copying. This does not occur for well-formed types; if triggered, it indicates the type’s shape exceeds the generator’s capability boundary — consider redesigning the type (e.g., adopt parameterless constructors + writable properties).
 
 ---
 
-## 小结
+## Summary
 
-| 能力 | API | 说明 |
+| Capability | API | Description |
 |---|---|---|
-| 深拷贝 | `Mapper.DeepCopy<T>(src)` | 完全独立副本 |
-| 带回调 | `Mapper.DeepCopy<T>(src, action)` | 副本后修改 |
-| 策略切换 | `DeepCopyProviderBase.Current` | 全局策略，后恢复 |
-| 递归深度 | `DeepCopyContext` | 控制 MaxRecursionDepth |
+| Deep Copy | `Mapper.DeepCopy<T>(src)` | Produces a fully independent copy |
+| With Callback | `Mapper.DeepCopy<T>(src, action)` | Modifies the copy after creation |
+| Strategy Switching | `DeepCopyProviderBase.Current` | Global strategy override (restored afterward) |
+| Recursion Depth Control | `DeepCopyContext` | Configures `MaxRecursionDepth` |
 
 ---
 
-## 配套示例
+## Companion Examples
 
 ```bash
 cd samples/NCMapper.Samples
 dotnet run --scenario 401
 ```
 
-核心示例源码（单点同源，`dotnet run --scenario` 可运行验证）：
+Core example source (single-source, runnable for verification via `dotnet run --scenario`):
 
-[!code-csharp[同类型深拷贝](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
+[!code-csharp[Deep Copy of Same Type](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
 
-[!code-csharp[同类型深拷贝 · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
+[!code-csharp[Deep Copy of Same Type · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
 
-[!code-csharp[同类型深拷贝 · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
+[!code-csharp[Deep Copy of Same Type · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
 
-[!code-csharp[深度限制：MaxRecursionDepth 守护](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_MaxRecursionDepth)]
+[!code-csharp[Depth Limiting: MaxRecursionDepth Guard](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_MaxRecursionDepth)]
 
 ---
 
-## 进一步阅读
+## Further Reading
 
-- 相关篇目：[基础映射](../declarative/basics.md)
-- 技术文档深挖：[深拷贝体系](../../explanation/deep-copy.md) §8
+- Related topic: [Basic Mapping](../declarative/basics.md)
+- In-depth technical documentation: [Deep Copy Architecture](../../explanation/deep-copy.md) §8

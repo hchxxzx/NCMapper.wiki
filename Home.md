@@ -1,69 +1,76 @@
 # NCMapper Wiki
 
-> .NET 对象映射库：**双引擎**（编译期源生成器 + 运行时表达式树）、**双通道**（Fluent 链式 + 特性标注）。
-> 一次声明，规则在内存映射、ORM 投影、深拷贝、多源合成之间复用。
-> Apache-2.0 永久免费，NativeAOT 友好。
+> Object mapping for .NET with a **dual engine** (compile-time source generator + runtime expression trees)
+> and **dual authoring channels** (fluent chains + attributes).
+> Declare once — the same rules drive in-memory mapping, ORM projection, deep copy and multi-source composition.
+> Apache-2.0, free forever. Native AOT friendly.
 
-**仓库**：[github.com/hchxxzx/NCMapper](https://github.com/hchxxzx/NCMapper) · **NuGet**：[NCMapper](https://www.nuget.org/packages/NCMapper) · **文档站**：[中文](https://github.com/hchxxzx/NCMapper/tree/main/docs/zh-CN) / [English](https://github.com/hchxxzx/NCMapper/tree/main/docs/en-US)
+**Repo**: [github.com/hchxxzx/NCMapper](https://github.com/hchxxzx/NCMapper) · **NuGet**: [NCMapper](https://www.nuget.org/packages/NCMapper) · **Docs**: [English](https://github.com/hchxxzx/NCMapper/tree/main/docs/en-US) / [中文](https://github.com/hchxxzx/NCMapper/tree/main/docs/zh-CN)
 
 ```bash
 dotnet add package NCMapper --prerelease
 ```
 
-## 三行上手
+> 📖 中文文档见 [docs/zh-CN](https://github.com/hchxxzx/NCMapper/tree/main/docs/zh-CN)。
+> 本 Wiki 以英文为主；中文 Wiki 页待多语言机制落地后提供。
+
+## Three lines to get going
 
 ```csharp
 [MapperConfig]
 public class UserMapperConfig
 {
     public static void Configure(FluentMappingConfig cfg)
-        => cfg.For<UserEntity, UserDto>();   // 同名自动匹配，全部声明就这一行
+        => cfg.For<UserEntity, UserDto>();   // same-name auto-matching — that's the whole declaration
 }
 
-var dto = Mapper.Map<UserEntity, UserDto>(user);   // 编译期生成代码，运行时零配置
+var dto = Mapper.Map<UserEntity, UserDto>(user);   // code generated at compile time, zero runtime setup
 ```
 
-## 从这里开始
+## Start here
 
-| 目标 | 入口 |
+| Goal | Entry point |
 | --- | --- |
-| 先跑起来 | [快速开始](GettingStarted/quickstart) · [安装](GettingStarted/installation) · [15 分钟教程](GettingStarted/tutorial-15min) |
-| 了解整体设计 | [总览](GettingStarted/overview) |
-| 从 AutoMapper 迁移 | [迁移指南](GettingStarted/migrating-from-other-mappers) |
-| 动手场景 | 左侧「操作指南」：Fluent 声明 / ORM 投影 / 深拷贝 / 脱敏 / AOT / DI |
-| 跟着教程做 | [映射](Tutorials/mapping-tutorial) · [Fluent 建模](Tutorials/fluent-modeling-tutorial) · [ORM 投影](Tutorials/orm-projection-tutorial) · [Web 集成](Tutorials/web-integration-tutorial) |
-| 理解原理 | [双引擎](Explanation/dual-engine) · [双通道](Explanation/dual-channel) · [自适应选路](Explanation/adaptive-routing) · [投影降级](Explanation/orm-degradation) |
-| 排错 | [FAQ](faq) · [常见陷阱](pitfalls) · [已知限制](Explanation/limitations) |
+| Get it running | [Quickstart](GettingStarted/quickstart) · [Installation](GettingStarted/installation) · [15-minute tutorial](GettingStarted/tutorial-15min) |
+| Understand the design | [Overview](GettingStarted/overview) |
+| Migrating from AutoMapper | [Migration guide](GettingStarted/migrating-from-other-mappers) |
+| Hands-on scenarios | "How-to Guides" in the sidebar: fluent declarations / ORM projection / deep copy / masking / AOT / DI |
+| Follow a tutorial | [Mapping](Tutorials/mapping-tutorial) · [Fluent modeling](Tutorials/fluent-modeling-tutorial) · [ORM projection](Tutorials/orm-projection-tutorial) · [Web integration](Tutorials/web-integration-tutorial) |
+| Understand the mechanics | [Dual engine](Explanation/dual-engine) · [Dual channel](Explanation/dual-channel) · [Adaptive routing](Explanation/adaptive-routing) · [Projection degradation](Explanation/orm-degradation) |
+| Troubleshooting | [FAQ](faq) · [Pitfalls](pitfalls) · [Known limitations](Explanation/limitations) |
 
-## 核心能力
+## What it gives you
 
-- **编译期优先** —— 声明过的类型对由源生成器直接产出映射代码，未声明的运行时表达式树兜底，两条路径语义一致
-- **三 ORM 投影** —— EF Core / FreeSql / Dapper 各有独立包，`AsDto()` 一条 SQL 直出 DTO；无法翻译时自动降级为两步映射
-- **深拷贝** —— 三级策略，源生成器路径约 179 ns
-- **数据脱敏** —— 9 种内置规则 + 自定义 `IMask`
-- **多源合成** —— `Compose()` 从多个源装配聚合 DTO
-- **编译期诊断** —— `NCMAP0xx` / `NCMAP_Fxx` 共 68 条规则，Error / Warn / Info 三级
+- **Compile-time first** — declared type pairs are turned into mapping code by a source generator; anything undeclared falls back to runtime expression trees, with identical semantics on both paths.
+- **Projection for three ORMs** — dedicated packages for EF Core, FreeSql and Dapper. A single `AsDto()` terminal drives a straight SQL-to-DTO query, with automatic two-step fallback when a rule can't be translated.
+- **Deep copy** — three strategies; the source-generated path runs at roughly 179 ns.
+- **Data masking** — nine built-in rules plus custom `IMask` implementations.
+- **Multi-source composition** — `Compose()` assembles an aggregate DTO from several sources.
+- **Compile-time diagnostics** — 68 `NCMAP0xx` / `NCMAP_Fxx` rules across Error / Warn / Info levels.
 
-## 目标框架
+## Target frameworks
 
 net8.0 / net9.0 / net10.0
 
 ---
 
-## 操作指南（自动生成）
+## How-to Guides
 
-<!-- wiki-sync 自动生成：docs/zh-CN/how-to 域结构 → wiki 扁平页（<Domain>-<Page>） -->
+<!-- wiki-sync:generated -->
+<!-- 由 docs/en-US/how-to 域结构自动同步；请勿直接编辑本页 -->
 
-完整目录见左侧侧边栏。以下页面由仓库 `docs/zh-CN` 自动同步，**请勿直接在 Wiki 编辑**；
-修改请提 PR 到 [仓库文档目录](https://github.com/hchxxzx/NCMapper/tree/main/docs/zh-CN)。
+The full page index is in the sidebar. Those pages are synced automatically from
+`docs/en-US` in the repository — **please don't edit them directly in the Wiki**;
+send a PR to the [docs directory](https://github.com/hchxxzx/NCMapper/tree/main/docs/en-US) instead.
 
-| 域 | 内容 |
+| Domain | What's in it |
 | --- | --- |
-| Aot | 裁剪与 NativeAOT 部署 |
-| Fluent | 链式声明：基础 / 类型转换 / 格式化 / 从源读值 / 钩子 / 终结算子 |
-| Declarative | 特性标注：基础 / 进阶 / 映射形态 |
-| Orm | EF Core / FreeSql / Dapper 投影与分页 |
-| DeepCopy | 深拷贝策略 |
-| Compose | 多源合成 |
-| Infrastructure | DI / 全局配置 / 脱敏 / 性能 / 管道 / 校验 |
-| Mapping | 点号路径 / 列表映射到父对象 |
+| Aot | Trimming and Native AOT deployment |
+| Fluent | Chain declarations: basics / conversion / formatting / read-from-source / hooks / terminals |
+| Declarative | Attribute-based mapping: basics / advanced / map formats |
+| Orm | EF Core / FreeSql / Dapper projection and paging |
+| DeepCopy | Deep-copy strategies |
+| Compose | Multi-source composition |
+| Infrastructure | DI / global config / masking / performance / pipeline / validation |
+| Mapping | Dot paths and mapping lists into a parent object |
+| Other | FAQ, pitfalls and other standalone how-to pages |

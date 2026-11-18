@@ -1,10 +1,10 @@
-<!-- 来源：NCMapper 主技术文档 §22 常见陷阱与诊断 -->
-## 22. 常见陷阱与诊断
+<!-- Source: NCMapper Main Technical Documentation §22 Common Pitfalls and Diagnostics -->
 
-| 陷阱                                  | 现象                                                                                        | 正确处理                                                                        |
-| ----------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `[MapProperty]` 带点路径 `xx.xx`        | **四引擎均支持**；失败为显性可观测：源生成器 NCMAP001/005 Warning（带失败段名）且不生成映射；运行时抛 MapConfigurationException（显性失败，不静默跳过）；投影跳过 + Trace                        | 点路径按段解析（段匹配 OrdinalIgnoreCase，中间节点须 class/interface 非值类型/string）；`[Mask]`/`[Convert]` × 点路径暂不消费（可观测诊断 NCMAP030/警告，暂未消费）；跨表导航仍可用 `[MapProperty(typeof(NavType), "Field")]` 显式指定导航实体类型 |
-| 数组 `T[].Contains(T)` 在表达式树 lambda 中 | .NET 10 / C# 14 下绑定 `MemoryExtensions.Contains`，FreeSql 无法翻译 → 运行期抛 NotSupportedException | 改用 `idArray.AsEnumerable().Contains(...)`；源生成器会发出 NCMAP018 警告提醒             |
-| FreeSql 多表只替换单表数据源                  | `WithSql(sqlT1, sqlT2, …)` 的 sqlT2 必填，无法只替换 T1                                            | 多表 WithSql 须同时提供所有表数据源                                                      |
-| 命名约定扁平化 ≠ 点路径                       | `AddressCity → src.Address.City` 是自动拆解目标属性名大写边界，与手写 `.` 点路径无关                             | 点路径 `"Address.City"` 需显式 `[MapProperty(typeof(T), "Address.City")]` 声明；推导扁平化自动触发 |
+## 22. Common Pitfalls and Diagnostics
 
+| Pitfall | Phenomenon | Correct Handling |
+|---------|------------|------------------|
+| `[MapProperty]` with dotted path `xx.xx` | **Supported by all four engines**; failure is explicitly observable: source generator emits NCMAP001/005 Warning (with failing segment name) and omits mapping generation; runtime throws `MapConfigurationException` (explicit failure—no silent skip); projection skips the property + logs a trace | Dotted paths are parsed segment-by-segment (segment matching uses `OrdinalIgnoreCase`; intermediate nodes must be classes/interfaces—not value types or `string`); `[Mask]`/`[Convert]` × dotted paths are currently not consumed (observable diagnostics: NCMAP030 warning, not yet consumed); cross-table navigation remains available via explicit `[MapProperty(typeof(NavType), "Field")]` specifying the navigation entity type |
+| `T[].Contains(T)` in expression tree lambdas | In .NET 10 / C# 14, binds to `MemoryExtensions.Contains`, which FreeSql cannot translate → throws `NotSupportedException` at runtime | Replace with `idArray.AsEnumerable().Contains(...)`; source generator issues NCMAP018 warning as a reminder |
+| FreeSql multi-table queries replace only single-table data sources | In `WithSql(sqlT1, sqlT2, …)`, `sqlT2` is mandatory—cannot replace only `T1` | For multi-table `WithSql`, data sources must be provided for *all* tables involved |
+| Naming convention flattening ≠ dotted path | `AddressCity → src.Address.City` automatically splits the target property name at uppercase boundaries; unrelated to manually written `.`-delimited paths | Dotted path `"Address.City"` requires explicit declaration via `[MapProperty(typeof(T), "Address.City")]`; flattening is auto-triggered by naming convention deduction |
