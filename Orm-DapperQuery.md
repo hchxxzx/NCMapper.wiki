@@ -12,7 +12,11 @@ Core API: `connection.AsDto<TEntity>().Query<TDto>(sql, param)`
 
 ### Usage
 
-[!code-csharp[Dapper basic query (using and first-row patterns)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
+```csharp
+public static List<UserDto> Query(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .Query<UserDto>("SELECT * FROM Users WHERE Age > @Age", new { Age = 20 })
+```
 
 **Key points**:
 
@@ -43,10 +47,26 @@ After `AsDto<TEntity>()`, the following terminal methods can be chained:
 
 ### Examples of Each Method
 
-[!code-csharp[Dapper QueryFirst — get first item](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QueryFirst)]
-[!code-csharp[Dapper QueryFirstOrDefault — first or default](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QueryFirstOrDefault)]
-[!code-csharp[Dapper QuerySingle — exactly one item](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingle)]
-[!code-csharp[Dapper QuerySingleOrDefault — one or default](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingleOrDefault)]
+```csharp
+public static UserDto? QueryFirst(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QueryFirst<UserDto>("SELECT * FROM Users WHERE Id = @Id", new { Id = 1 });
+```
+```csharp
+public static UserDto? QueryFirstOrDefault(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QueryFirstOrDefault<UserDto>("SELECT * FROM Users WHERE Id = 999", null);
+```
+```csharp
+public static UserDto? QuerySingle(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QuerySingle<UserDto>("SELECT * FROM Users WHERE Id = 1", null);
+```
+```csharp
+public static UserDto? QuerySingleOrDefault(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QuerySingleOrDefault<UserDto>("SELECT * FROM Users WHERE Id = 999", null);
+```
 
 ---
 
@@ -54,7 +74,12 @@ After `AsDto<TEntity>()`, the following terminal methods can be chained:
 
 ### Usage
 
-[!code-csharp[Dapper SQL-level pagination via ToPagedList (dialect auto-detection)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced)]
+```csharp
+// Advanced terminal group: paging / dictionary / lookup / chunked read / tree query
+public static PagedList<UserDto> ToPagedList(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .ToPagedList<UserDto>("SELECT * FROM Users", null, 1, 2);
+```
 
 **Key points**:
 
@@ -76,7 +101,11 @@ After `AsDto<TEntity>()`, the following terminal methods can be chained:
 
 ### Explicitly Specifying a Dialect
 
-[!code-csharp[Dapper explicit dialect specification (dialect injected via AsDto entry)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_PagedWithDialect)]
+```csharp
+public static PagedList<UserDto> ToPagedListWithDialect(SqliteConnection connection)
+    => connection.AsDto<UserEntity>(new MySqlDialect())
+        .ToPagedList<UserDto>("SELECT * FROM Users", null, 1, 2);
+```
 
 > When no dialect is explicitly provided, NCMapper automatically resolves it via `SqlDialectResolver.Resolve(IDbConnection)` using the connection instance (first unwrapping common wrapped connections for detection; falls back to MySQL with a one-time warning if unrecognized). Custom connection wrapper types may call this same resolver method directly (source anchor: `SqlDialects.cs:298`, class declaration at line `:284`).
 
@@ -129,8 +158,16 @@ The `ISqlDialect` interface defines two methods:
 
 ### Usage
 
-[!code-csharp[Dapper asynchronous query via QueryAsync](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QueryAsync)]
-[!code-csharp[Dapper asynchronous first-or-default via QueryFirstOrDefaultAsync](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QueryFirstOrDefaultAsync)]
+```csharp
+public static async Task<IEnumerable<UserDto>> QueryAsync(SqliteConnection connection)
+    => await connection.AsDto<UserEntity>()
+        .QueryAsync<UserDto>("SELECT * FROM Users WHERE Age > @Age", new { Age = 20 });
+```
+```csharp
+public static async Task<UserDto?> QueryFirstOrDefaultAsync(SqliteConnection connection)
+    => await connection.AsDto<UserEntity>()
+        .QueryFirstOrDefaultAsync<UserDto>("SELECT * FROM Users WHERE Id = @Id", new { Id = 999 });
+```
 
 ---
 
@@ -205,7 +242,11 @@ dotnet run --scenario 502
 
 Core sample source (single-source-of-truth; runnable via `dotnet run --scenario`):
 
-[!code-csharp[Query methods](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
+```csharp
+public static List<UserDto> Query(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .Query<UserDto>("SELECT * FROM Users WHERE Age > @Age", new { Age = 20 })
+```
 
 Full source file: `samples/NCMapper.Samples/05-Orm/DapperScenarios.cs`, covering `Query`, `QueryFirst`, `QuerySingle`, `ToPagedList`, and related sub-scenarios.
 

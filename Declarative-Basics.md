@@ -52,19 +52,31 @@ public class UserDto
 
 Single-object mapping —  
 
-[!code-csharp[Single-object mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
+```csharp
+public static UserDto SimpleNameMatch(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
 
 List mapping —  
 
-[!code-csharp[List mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ListMap)]
+```csharp
+public static List<UserDto> ListMap(List<UserEntity> srcs)
+    => Mapper.MapList<UserEntity, UserDto>(srcs)!;
+```
 
 With `Action` callback: modify the target immediately after mapping —  
 
-[!code-csharp[Mapping with Action callback](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapWithAction)]
+```csharp
+public static UserDto MapWithAction(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src, (s, t) => t.Name = $"[VIP] {s.Name}")!;
+```
 
 Updating an existing object: no new instance is created —  
 
-[!code-csharp[Updating an existing object](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_UpdateExisting)]
+```csharp
+public static void UpdateExisting(UserEntity src, UserDto target)
+    => Mapper.Map(src, target);
+```
 
 The equivalent Fluent declaration for the same type pair (declared in a configuration class, without modifying the DTO) is:
 
@@ -386,11 +398,17 @@ public class CustomerDto
 
 Forward mapping (executable version, sample scenario 201 `ForwardMap`) —  
 
-[!code-csharp[Forward mapping: Entity → DTO](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ForwardMap)]
+```csharp
+public static CustomerDto ForwardMap(CustomerEntity src)
+    => Mapper.Map<CustomerEntity, CustomerDto>(src)!;
+```
 
 Executable reverse-mapping verification (sample scenario 201 `BackwardMap`, run via `dotnet run --scenario 201`; `DisplayLabel` is not written to the Entity):
 
-[!code-csharp[Reverse mapping verification: \[MapIgnore(Direction.ToEntity)\] takes effect](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapIgnore)]
+```csharp
+public static CustomerEntity BackwardMap(CustomerDto src)
+    => Mapper.Map<CustomerDto, CustomerEntity>(src)!;
+```
 
 **Key Points**:
 
@@ -460,7 +478,19 @@ Each `[MapFrom]` type pair generates six extension methods:
 
 > **Reverse Direct Calls (DTO → Entity)**: `[MapFrom]` DTOs likewise generate symmetric reverse overloads (e.g., `dto.MapToXxxEntity()`, `MapToXxxEntity(Action)`, `MapToXxxEntity(entity)` for update, `MapToXxxEntity(entity, Action)`, `dtos.MapToXxxEntityList()`, `MapToXxxEntityList(Action)`), with method names following `MapTo{forward-source-type-name}`. DTOs declaring cross-table sub-source fields also generate these; reverse mapping updates only primary-source fields ([Compose §5.1](../compose/compose.md)).
 
-[!code-csharp[Bidirectional update: zero heap allocation + CRUD write-back](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#Declarative_ReverseMap_Pair)]
+```csharp
+public static void ReverseMapPair(UserEntity entity, UserDto dto, UserDto existingDto, UserEntity existingUser)
+{
+    // Forward update in place (zero heap allocation, CRUD friendly)
+    entity.MapToUserDto(existingDto);
+    // Reverse create (DTO -> Entity)
+    _ = dto.MapToUserEntity();
+    // Reverse update an existing entity (edit-form submit, the primary scenario)
+    dto.MapToUserEntity(existingUser);
+    // Forward update with callback
+    entity.MapToUserDto(existingDto, (src, tgt) => tgt.Name = $"[Updated] {src.Name}");
+}
+```
 
 > 💡 **Performance Tip**: For CRUD scenarios, prefer `MapToXxxDto(target)` to update existing objects — avoids heap allocations from new object creation. The source-generated `_Update` method directly invokes the generated static method: zero delegate + zero heap allocation.
 
@@ -569,11 +599,28 @@ dotnet run --scenario 201
 
 Core example source code (single-point, same-source; runnable and verifiable via `dotnet run --scenario`):
 
-[!code-csharp[Single-object mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
+```csharp
+public static UserDto SimpleNameMatch(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
 
-[!code-csharp[Updating existing objects](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_UpdateExisting)]
+```csharp
+public static void UpdateExisting(UserEntity src, UserDto target)
+    => Mapper.Map(src, target);
+```
 
-[!code-csharp[Reverse direct-invocation overloads overview](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ReverseExtensions)]
+```csharp
+public static UserEntity ReverseExtensions(UserDto src)
+{
+    var created = src.MapToUserEntity();                                      // (1) create a new entity
+    src.MapToUserEntity(created);                                             // (2) update an existing entity
+    var withAction = src.MapToUserEntity((s, t) => t.Name = $"[{s.Name}]");   // (3) create with callback
+    src.MapToUserEntity(created, (s, t) => { });                              // (4) update with callback
+    _ = new List<UserDto> { src }.MapToUserEntityList();                      // (5) list create
+    _ = new List<UserDto> { src }.MapToUserEntityList((s, t) => { });         // (6) list create with callback
+    return withAction!;
+}
+```
 
 The core logic resides in `BasicScenarios.cs`, where each static method corresponds to a distinct sub-scenario.
 

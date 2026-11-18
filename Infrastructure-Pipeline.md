@@ -12,7 +12,20 @@ Core APIs: `Mapper.Pipeline.AddPostMap<TSource, TTarget>(Action)` / `Mapper.Pipe
 
 ### Usage
 
-[!code-csharp[Register PostMap to append audit info after mapping](~/samples/NCMapper.Samples/06-Infrastructure/PipelineScenarios.cs#Pipeline_PostMapAudit)]
+```csharp
+public static UserDto PostMapAudit(UserEntity src)
+{
+    Mapper.Pipeline.AddPostMap<UserEntity, UserDto>((source, target) =>
+    {
+        target.Email = $"{target.Email} (by system)";
+    });
+
+    var result = Mapper.Map<UserEntity, UserDto>(src)!;
+
+    Mapper.Pipeline.Clear();
+    return result;
+}
+```
 
 **Key points**:
 
@@ -38,7 +51,26 @@ Mapper.Map<UserEntity, UserDto>(entity)
 
 ### Usage
 
-[!code-csharp[Multi-layer PostMap onion-model execution order](~/samples/NCMapper.Samples/06-Infrastructure/PipelineScenarios.cs#Infra_Pipeline_PostMapOrder)]
+```csharp
+public static UserDto PostMapOnionModel(UserEntity src)
+{
+    // Inner layer: registered first, executed last (closest to the mapping core)
+    Mapper.Pipeline.AddPostMap<UserEntity, UserDto>((source, target) =>
+    {
+        target.Name = $"{target.Name} [Inner]";
+    });
+    // Outer layer: registered last, executed first (wraps the inner one)
+    Mapper.Pipeline.AddPostMap<UserEntity, UserDto>((source, target) =>
+    {
+        target.Name = $"{target.Name} [Outer]";
+    });
+
+    var result = Mapper.Map<UserEntity, UserDto>(src)!;
+
+    Mapper.Pipeline.Clear();
+    return result;
+}
+```
 
 **Key points**:
 
@@ -94,7 +126,16 @@ Mapper.Pipeline.AddPostMap<UserEntity, UserDto>((s, t) => t.Name = $"{t.Name} [a
 
 ### Clear All Registered PostMap
 
-[!code-csharp[Clear all registered PostMap](~/samples/NCMapper.Samples/06-Infrastructure/PipelineScenarios.cs#Infra_Pipeline_ClearAll)]
+```csharp
+public static UserDto ClearAllHooks(UserEntity src)
+{
+    Mapper.Pipeline.AddPostMap<UserEntity, UserDto>((s, t) => t.Name = $"{t.Name} [hooked]");
+    // Drop every registered PostMap in one call
+    Mapper.Pipeline.Clear();
+    // PostMap no longer runs after Clear
+    return Mapper.Map<UserEntity, UserDto>(src)!;
+}
+```
 
 ### Type Filtering
 
@@ -121,7 +162,18 @@ Mapper.Pipeline.AddPostMap<OrderEntity, OrderDto>((s, t) => { ... });
 
 `Compose` also triggers registered `PostMap` callbacks at its final step — provided the registered type pair matches the main source→target types:
 
-[!code-csharp[Compose triggers registered PostMap at end](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeWithPostMap)]
+```csharp
+public static OrderDetailDto ComposeWithPostMap(OrderEntity order, CustomerEntity customer)
+{
+    // Register a PostMap scoped to the OrderEntity -> OrderDetailDto pair
+    Mapper.Pipeline.AddPostMap<OrderEntity, OrderDetailDto>((src, tgt) =>
+        tgt.OrderNumber = $"{tgt.OrderNumber} [verified]");
+    // Compose fires the registered PostMap at the end of the composition
+    var dto = Mapper.Compose<OrderDetailDto>(order, customer)!;
+    Mapper.Pipeline.Clear();
+    return dto;
+}
+```
 
 **Key points**:
 
@@ -212,7 +264,14 @@ public class UserDto { /* ... */ }
 
 **When *should* you use PostMap?** — Only when the transformation must be *globally and persistently* applied (e.g., auditing, logging, unified formatting). In such cases, register *once* at startup and *leave it enabled for the entire process lifetime* — never `Clear()`:
 
-[!code-csharp[Cross-cutting concern: register once at startup](~/samples/NCMapper.Samples/06-Infrastructure/PipelineScenarios.cs#Infra_Pipeline_CrossCutOnce)]
+```csharp
+public static void RegisterCrossCuttingOnce()
+{
+    // Cross-cutting concern: register once at startup, effective for the whole process lifetime
+    Mapper.Pipeline.AddPostMap<UserEntity, UserDto>((s, t) =>
+        t.Name = $"{t.Name} @ {DateTime.UtcNow:O}");
+}
+```
 
 > ⚠️ The *only* valid exception requiring `Clear()` is a **controlled scope**, e.g., unit tests: wrap “register” and “clear” symmetrically using fixtures or `IDisposable` (e.g., setup registers, teardown disposes/clears), preventing leakage across tests. This is test-isolation discipline — *not* typical application code practice.
 
@@ -256,7 +315,20 @@ dotnet run --scenario 601
 
 Core example source (single-source-of-truth; runnable via `dotnet run --scenario`):
 
-[!code-csharp[PostMap audit](~/samples/NCMapper.Samples/06-Infrastructure/PipelineScenarios.cs#Pipeline_PostMapAudit)]
+```csharp
+public static UserDto PostMapAudit(UserEntity src)
+{
+    Mapper.Pipeline.AddPostMap<UserEntity, UserDto>((source, target) =>
+    {
+        target.Email = $"{target.Email} (by system)";
+    });
+
+    var result = Mapper.Map<UserEntity, UserDto>(src)!;
+
+    Mapper.Pipeline.Clear();
+    return result;
+}
+```
 
 Full source: `samples/NCMapper.Samples/06-Infrastructure/PipelineScenarios.cs`, covering audit, audit trail, onion model, and `Action` callback sub-scenarios.
 

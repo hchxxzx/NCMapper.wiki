@@ -12,10 +12,44 @@
 
 Runnable versions for each terminal (`using NCMapper;` + `NCMapper.EFCore` extensions; sample conditions based on sample data):
 
-[!code-csharp[List projection ToList](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto)]
-[!code-csharp[Single-item projection First](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
-[!code-csharp[Multi-table projection — load navigation properties via `Include()` before `AsDto()`](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_NestedCrossTable)]
-[!code-csharp[Async terminal overview: `ToListAsync` and `ToPagedListAsync`](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_EFAsyncTerminals)]
+```csharp
+public static List<UserDto> SingleTableAsDto(DbContext db)
+    => db.Set<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
+```csharp
+public static UserDto? SingleTableFirst(DbContext db)
+    => db.Set<UserEntity>()
+        .Where(u => u.Id == 1)
+        .AsDto()
+        .First<UserDto>();
+```
+```csharp
+public static List<DemoOrderDto> NestedCrossTable<TContext>(TContext db)
+    where TContext : DbContext
+    => db.Set<DemoOrder>()
+        .AsDto()
+        .ToList<DemoOrderDto>();
+```
+```csharp
+public static async Task<(List<UserDto> All, PagedList<UserDto> Page)> EfAsyncTerminals(DbContext db)
+{
+    // Async list terminal
+    var all = await db.Set<UserEntity>()
+        .Where(u => u.Age > 18)
+        .AsDto()
+        .ToListAsync<UserDto>();
+    // Async paged terminal (SQL-side paging, dialect auto-detected)
+    var page = await db.Set<UserEntity>()
+        .Where(u => u.Age > 18)
+        .AsDto()
+        .ToPagedListAsync<UserDto>(page: 1, pageSize: 20);
+    return (all, page);
+}
+```
 
 In EF Core multi-table scenarios, navigation properties are loaded via `Include()` *before* `AsDto()`. The fallback path automatically handles nested navigation property mapping via `MapList`. Terminal methods mirror those in the FreeSql package and additionally provide `ToLookup` and `ToChunkDtoAsync`:
 
@@ -47,9 +81,27 @@ await dbContext.Orders
 
 Runnable versions of the first three methods:
 
-[!code-csharp[SingleAsync — exactly one (async)](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableSingle)]
-[!code-csharp[ToLookup — build ILookup by key](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_ToLookup)]
-[!code-csharp[ToDictionaryAsync — build dictionary by key (async)](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_ToDictionaryAsync)]
+```csharp
+public static UserDto? SingleTableSingle(DbContext db)
+    => db.Set<UserEntity>()
+        .Where(u => u.Id == 1)
+        .AsDto()
+        .Single<UserDto>();
+```
+```csharp
+public static ILookup<int, UserDto> ToLookup(DbContext db)
+    => db.Set<UserEntity>()
+        .OrderBy(u => u.Id)
+        .AsDto()
+        .ToLookup<int, UserDto>(u => u.Age / 10);
+```
+```csharp
+public static async Task<Dictionary<int, UserDto>> ToDictionaryAsync(DbContext db)
+    => await db.Set<UserEntity>()
+        .OrderBy(u => u.Id)
+        .AsDto()
+        .ToDictionaryAsync<int, UserDto>(u => u.Id);
+```
 
 #### Default `AsNoTracking` Behavior
 
@@ -57,7 +109,21 @@ The EFCore extension package **automatically appends `AsNoTracking()` to all que
 
 Runnable version comparing default non-tracking behavior versus explicit `AsTracking` (see integration test `AsTracking_Explicit_Keeps_Tracking` for `ChangeTracker` state differences):
 
-[!code-csharp[Default non-tracking query vs explicit AsTracking](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_AsTrackingExplicit)]
+```csharp
+public static (List<UserDto> NoTracking, List<UserDto> Tracked) AsTrackingExplicitProjection(DbContext db)
+{
+    // Default: projection query is not tracked (ChangeTracker stays empty)
+    var noTracking = db.Set<UserEntity>()
+        .AsDto()
+        .ToList<UserDto>();
+    // Explicit AsTracking before AsDto (for later SaveChanges flows)
+    var tracked = db.Set<UserEntity>()
+        .AsTracking()
+        .AsDto()
+        .ToList<UserDto>();
+    return (noTracking, tracked);
+}
+```
 
 **Globally disable `AsNoTracking`:**
 
@@ -111,9 +177,22 @@ using var connection = new SqlConnection(connectionString);
 
 Runnable versions of three common scenarios (consistent fluent chain structure; types and conditions based on sample data):
 
-[!code-csharp[Query — list projection](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
-[!code-csharp[ToPagedList — SQL-level pagination (dialect auto-detected)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced)]
-[!code-csharp[AsDto(dialect) — specify dialect at entry point](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_PagedWithDialect)]
+```csharp
+public static List<UserDto> Query(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .Query<UserDto>("SELECT * FROM Users WHERE Age > @Age", new { Age = 20 })
+```
+```csharp
+// Advanced terminal group: paging / dictionary / lookup / chunked read / tree query
+public static PagedList<UserDto> ToPagedList(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .ToPagedList<UserDto>("SELECT * FROM Users", null, 1, 2);
+```
+```csharp
+public static PagedList<UserDto> ToPagedListWithDialect(SqliteConnection connection)
+    => connection.AsDto<UserEntity>(new MySqlDialect())
+        .ToPagedList<UserDto>("SELECT * FROM Users", null, 1, 2);
+```
 
 > **Pipeline Behavior Declaration**: All terminal methods always invoke `Mapper.MapList` and thus execute the full NCMapper pipeline. `Mask`, `Convert`, and Pipeline `PostMap` apply uniformly across all paths — no registration or path selection is required or supported.
 
@@ -146,17 +225,36 @@ Use these methods when querying by primary key or unique constraint and expectin
 
 Ensures exactly one result (throws an exception for zero or multiple results):
 
-[!code-csharp[QuerySingle runnable version (exactly one result by primary key)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingle)]
+```csharp
+public static UserDto? QuerySingle(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QuerySingle<UserDto>("SELECT * FROM Users WHERE Id = 1", null);
+```
 
 Allows zero results; throws an exception for multiple results:
 
-[!code-csharp[QuerySingleOrDefault runnable version (exactly one result or null)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_QuerySingleOrDefault)]
+```csharp
+public static UserDto? QuerySingleOrDefault(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QuerySingleOrDefault<UserDto>("SELECT * FROM Users WHERE Id = 999", null);
+```
 
 #### QueryUnbufferedAsync — Streaming Enumeration
 
 Suitable for processing large result sets (e.g., millions of rows) row-by-row, avoiding full in-memory materialization:
 
-[!code-csharp[QueryUnbufferedAsync async streaming enumeration runnable version (semantically identical to QueryUnbuffered; only the SQL parameter differs)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryUnbufferedAsync)]
+```csharp
+public static async Task<List<UserDto>> QueryUnbufferedAsync(SqliteConnection connection)
+{
+    var results = new List<UserDto>();
+    await foreach (var dto in connection.AsDto<UserEntity>()
+        .QueryUnbufferedAsync<UserDto>("SELECT * FROM Users"))
+    {
+        results.Add(dto);
+    }
+    return results;
+}
+```
 
 #### QueryMultiple — Multiple Result Sets
 
@@ -164,11 +262,23 @@ Executes a single SQL statement returning multiple result sets, each mapped inde
 
 Two result sets (two-type generic overload):
 
-[!code-csharp[QueryMultiple two-result-set runnable version](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple)]
+```csharp
+public static (List<UserDto> First, List<UserDto> Second) QueryMultiple(SqliteConnection connection)
+{
+    var result = connection.AsDto<UserEntity>()
+        .QueryMultiple<UserDto, UserDto>("SELECT * FROM Users WHERE Age > 20; SELECT * FROM Users WHERE Age <= 25");
+    return (result.Items1, result.Items2);
+}
+```
 
 Three result sets (three-type generic overload):
 
-[!code-csharp[QueryMultiple three-result-set runnable version](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple3)]
+```csharp
+public static (List<UserDto> Set1, List<UserDto> Set2, List<CategoryDto> Set3) QueryMultiple3(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QueryMultiple<UserDto, UserDto, CategoryDto>(
+            "SELECT * FROM Users WHERE Age > 20; SELECT * FROM Users WHERE Age <= 25; SELECT * FROM Categories");
+```
 
 #### ToTreeList — Hierarchical Tree Construction
 
@@ -186,7 +296,12 @@ public class CategoryDto
 }
 ```
 
-[!code-csharp[ToTreeList hierarchical projection runnable version (consumes the CategoryDto type above)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
+```csharp
+public static List<CategoryDto> ToTreeList(SqliteConnection connection)
+    => connection.AsDto<CategoryEntity>()
+        .ToTreeList<CategoryDto>("SELECT * FROM Categories", null);
+
+```
 
 > **Applicability Boundary**: The `[MapTree]` attribute is read by Dapper’s `ToTreeList` and EF Core’s `ToTreeList`/`ToTreeListAsync`. FreeSql’s `ToTreeList` performs native tree construction and does *not* read `[MapTree]`. EF Core has no native hierarchical query support; it uses “flattened query + in-memory tree building” (the core library `TreeBuilder` assembles trees based on `Id`/`ParentId`). It reads `[MapTree]`, matching Dapper’s semantics. For details, see [how-to §6 Hierarchical Queries](../how-to/orm/efcore-projection.md).
 
@@ -210,7 +325,11 @@ The `dialect` parameter of `AsDto<TSource>(connection, dialect?)` allows explici
 
 **Explicit Dialect Specification:**
 
-[!code-csharp[Dapper explicit dialect injection (passing `ISqlDialect` to `AsDto`) for pagination](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_PagedWithDialect)]
+```csharp
+public static PagedList<UserDto> ToPagedListWithDialect(SqliteConnection connection)
+    => connection.AsDto<UserEntity>(new MySqlDialect())
+        .ToPagedList<UserDto>("SELECT * FROM Users", null, 1, 2);
+```
 
 **Custom Dialects:**
 

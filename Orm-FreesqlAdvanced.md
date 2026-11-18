@@ -51,7 +51,12 @@ public class CategoryDto
 }
 ```
 
-[!code-csharp[FreeSql ToTreeList Tree Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToTreeList)]
+```csharp
+public static List<WikiTreeNodeDto> ToTreeList(IFreeSql fsql)
+    => fsql.Select<WikiTreeNode>()
+        .AsDto()
+        .ToTreeList<WikiTreeNodeDto>();
+```
 
 **Key Points**:
 
@@ -71,7 +76,17 @@ public class CategoryDto
 
 Callback-based chunked reading for large datasets—each chunk contains `size` items—and uses client-side in-memory mapping (compiled projection delegates map items one-by-one in memory, *not* SQL-side projection, as explained below):
 
-[!code-csharp[FreeSql Chunked Reading via ToChunkDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
+```csharp
+public static List<UserDto> ToChunkDto(IFreeSql fsql)
+{
+    var all = new List<UserDto>();
+    fsql.Select<UserEntity>()
+        .OrderBy(u => u.Id)
+        .AsDto()
+        .ToChunkDto<UserDto>(2, chunk => all.AddRange(chunk));
+    return all;
+}
+```
 
 **Key Points**:
 
@@ -90,7 +105,12 @@ Callback-based chunked reading for large datasets—each chunk contains `size` i
 
 Maps query results to a dictionary, selecting keys from entity properties:
 
-[!code-csharp[FreeSql ToDictionary Dictionary Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToDictionary)]
+```csharp
+public static Dictionary<int, UserDto> ToDictionary(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .AsDto()
+        .ToDictionary<int, UserDto>(u => u.Id);
+```
 
 **Key Points**:
 
@@ -111,7 +131,22 @@ var dict = fsql.Select<OrderEntity, CustomerEntity>()
 
 Maps query results to a grouped lookup table (`ILookup<TKey, TDto>`):
 
-[!code-csharp[FreeSql Grouped Lookup Table via ToLookup (keySelector operates on source entity)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToLookup)]
+```csharp
+public static void ToLookupDemo(IFreeSql fsql)
+{
+    var lookup = fsql.Select<CatalogProductEntity>()
+        .AsDto()
+        .ToLookup<int, CatalogProductDto>(p => p.CatalogId);
+
+    var groups = lookup.ToDictionary(g => g.Key, g => g.ToList());
+    OutputHelper.Dump("503-to-lookup", $"Grouped by CatalogId, {groups.Count} groups total", groups.Keys);
+    // Assert: two groups (catalog 1/2), catalog 1 group holds 3 products
+    if (groups.Count != 2)
+        OutputHelper.Error("503-to-lookup: expected 2 groups by catalog");
+    if (!groups.TryGetValue(1, out var g1) || g1.Count != 3)
+        OutputHelper.Error("503-to-lookup: catalog 1 group should contain 3 products");
+}
+```
 
 **Key Points**:
 
@@ -167,7 +202,24 @@ public class OrderDto
 }
 ```
 
-[!code-csharp[IncludeMany Eager Loading of Child Collections Followed by AsDto Projection (Scenario 503)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+```csharp
+public static List<CatalogDto> IncludeManyNavigation(IFreeSql fsql)
+{
+    var catalogs = fsql.Select<CatalogEntity>()
+        .IncludeMany(c => c.Products)
+        .AsDto()
+        .ToList<CatalogDto>();
+
+    OutputHelper.Dump("503-include-many-navigation", "Catalog + IncludeMany(Products) (one-to-many navigation collection projection)", catalogs);
+    // Assert: nested collections non-empty with correct content (Electronics catalog 3 items, Books catalog 1 item)
+    var electronics = catalogs.FirstOrDefault(c => c.Name == "电子产品");
+    if (electronics == null || electronics.Products.Count != 3)
+        OutputHelper.Error("503-include-many-navigation: Electronics catalog should have 3 products after navigation collection projection");
+    if (catalogs.Any(c => c.Products.Any(p => p.Title.Length == 0)))
+        OutputHelper.Error("503-include-many-navigation: nested element mapping has an empty title (CatalogProductEntity → CatalogProductDto failed)");
+    return catalogs;
+}
+```
 
 **Key Points**:
 
@@ -275,7 +327,13 @@ public class CategoryDto
 
 In FreeSql multi-table JOIN scenarios, NCMapper provides `NCMapperFreeSqlComposeExtensions.AsDto<T1, T2>()` and `AsDto<T1, T2, T3>()`, which map results from `ISelect<(T1, T2)>` or `ISelect<(T1, T2, T3)>` queries into merged DTOs. After calling `AsDto()`, you obtain a `FreeSqlComposeDtoSelector<T1, T2>` (or `FreeSqlComposeDtoSelector3<T1, T2, T3>` for three tables), offering the same family of terminal methods as single-table projection (8 variants total: `List`, `First`, etc.).
 
-[!code-csharp[FreeSql Two-Table JOIN AsDto Compose](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_MultiTableTwoWay)]
+```csharp
+public static List<WikiOrderCustomerDto> MultiTableTwoWay(IFreeSql fsql)
+    => fsql.Select<WikiOrder, WikiCustomer>()
+        .LeftJoin((o, c) => o.CustomerId == c.Id)
+        .AsDto()
+        .ToList<WikiOrderCustomerDto>();
+```
 
 On the DTO side, use `[MapProperty]` to declare which source each field originates from (same name-matching and aliasing rules as single-table projection). The example in this section demonstrates this pattern in a runnable form.
 
@@ -291,9 +349,45 @@ On the DTO side, use `[MapProperty]` to declare which source each field originat
 
 Runnable examples on this page (Scenario 503, FreeSql in-memory mode):
 
-[!code-csharp[Async Chunked Reading: `ToChunkDtoAsync` (requires stable `OrderBy` sorting)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToChunkDtoAsync)]
+```csharp
+public static void ToChunkDtoAsyncDemo(IFreeSql fsql)
+{
+    var batches = new List<List<CatalogProductDto>>();
+    fsql.Select<CatalogProductEntity>()
+        .OrderBy(p => p.Id)   // stable ordering is the prerequisite of chunked reading
+        .AsDto()
+        .ToChunkDtoAsync<CatalogProductDto>(2, batch =>
+        {
+            batches.Add(batch);
+            return Task.CompletedTask;
+        })
+        .GetAwaiter()
+        .GetResult();
 
-[!code-csharp[Grouped Lookup Table: `ToLookup`](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlAdvanced_ToLookup)]
+    OutputHelper.Dump("503-to-chunk-dto-async",
+        $"Async chunked read with OrderBy(Id), 2 rows per batch, {batches.Count} batches total", batches);
+    // Assert: 4 rows at 2 per batch = 2 batches, total count conserved
+    if (batches.Count != 2 || batches.Sum(b => b.Count) != 4)
+        OutputHelper.Error("503-to-chunk-dto-async: expected 2 batches with 4 items total");
+}
+```
+
+```csharp
+public static void ToLookupDemo(IFreeSql fsql)
+{
+    var lookup = fsql.Select<CatalogProductEntity>()
+        .AsDto()
+        .ToLookup<int, CatalogProductDto>(p => p.CatalogId);
+
+    var groups = lookup.ToDictionary(g => g.Key, g => g.ToList());
+    OutputHelper.Dump("503-to-lookup", $"Grouped by CatalogId, {groups.Count} groups total", groups.Keys);
+    // Assert: two groups (catalog 1/2), catalog 1 group holds 3 products
+    if (groups.Count != 2)
+        OutputHelper.Error("503-to-lookup: expected 2 groups by catalog");
+    if (!groups.TryGetValue(1, out var g1) || g1.Count != 3)
+        OutputHelper.Error("503-to-lookup: catalog 1 group should contain 3 products");
+}
+```
 
 ---
 

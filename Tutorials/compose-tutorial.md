@@ -42,21 +42,47 @@ Compose is ideal for scenarios where *data is already ready* and only needs to b
 
 Define an `OrderDetailDto`, annotated with `[MapFrom(typeof(OrderEntity))]` to declare the primary source. Secondary-source fields (e.g., customer info) are declared using `[MapProperty(typeof(CustomerEntity), ...)]`:
 
-[!code-csharp[OrderDetailDto Composition DTO Definition](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto)]
+```csharp
+[MapFrom(typeof(OrderEntity))]
+public class OrderDetailDto
+{
+```
 
-[!code-csharp[OrderDetailDto Composition DTO Definition · OrderId](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_OrderId)]
+```csharp
+[MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderId))]
+public int OrderId { get; set; }
+```
 
-[!code-csharp[OrderDetailDto Composition DTO Definition · OrderNumber](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_OrderNumber)]
+```csharp
+[MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderNo))]
+public string OrderNumber { get; set; } = "";
+```
 
-[!code-csharp[OrderDetailDto Composition DTO Definition · TotalAmount](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_TotalAmount)]
+```csharp
+[MapProperty(typeof(OrderEntity), nameof(OrderEntity.Amount))]
+public decimal TotalAmount { get; set; }
+```
 
-[!code-csharp[OrderDetailDto Composition DTO Definition · StatusText](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_StatusText)]
+```csharp
+[MapProperty(typeof(OrderEntity), nameof(OrderEntity.Status))]
+public string StatusText { get; set; } = "";
+```
 
-[!code-csharp[OrderDetailDto Composition DTO Definition · CustomerName](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerName)]
+```csharp
+[MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Name))]
+public string CustomerName { get; set; } = "";
+```
 
-[!code-csharp[OrderDetailDto Composition DTO Definition · CustomerLevel](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerLevel)]
+```csharp
+[MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Level))]
+public string CustomerLevel { get; set; } = "";
+```
 
-[!code-csharp[OrderDetailDto Composition DTO Definition · CustomerPhone](~/samples/NCMapper.Samples/Models/Common/Dtos/OrderDetailDto.cs#Common_OrderDetailDto_CustomerPhone)]
+```csharp
+    [MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Phone))]
+    public string CustomerPhone { get; set; } = "";
+}
+```
 
 Key points:
 
@@ -81,11 +107,25 @@ Even when primary-source property names match (e.g., `OrderId` → `OrderId`), e
 
 Call `Mapper.Compose<TTarget>(source1, source2)` to compose:
 
-[!code-csharp[Dual-Source Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+```csharp
+public static OrderDetailDto BasicCompose(OrderEntity order, CustomerEntity customer)
+    => Mapper.Compose<OrderDetailDto>(order, customer)!;
+```
 
-[!code-csharp[Dual-Source Composition · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+```csharp
+public static ReportDto MultiSourceCompose(OrderEntity order, CustomerEntity customer, ProductEntity product)
+    => Mapper.Compose<ReportDto>(order, customer, product)!;
+```
 
-[!code-csharp[Dual-Source Composition · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+```csharp
+public static OrderDetailDto ComposeWithAction(OrderEntity order, CustomerEntity customer)
+{
+    var dto = Mapper.Compose<OrderDetailDto>(order, customer)!;
+    dto.CustomerName = $"[VIP] {dto.CustomerName}";
+    return dto;
+}
+
+```
 
 Result: `OrderId`, `OrderNumber`, and `TotalAmount` come from `order`; `CustomerName`, `CustomerLevel`, and `CustomerPhone` come from `customer`.
 
@@ -105,11 +145,25 @@ Difference from single-source mapping: The number of arguments passed to `Compos
 
 Reporting scenarios often require a third source — simply add another parameter:
 
-[!code-csharp[Triple-Source Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+```csharp
+public static OrderDetailDto BasicCompose(OrderEntity order, CustomerEntity customer)
+    => Mapper.Compose<OrderDetailDto>(order, customer)!;
+```
 
-[!code-csharp[Triple-Source Composition · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+```csharp
+public static ReportDto MultiSourceCompose(OrderEntity order, CustomerEntity customer, ProductEntity product)
+    => Mapper.Compose<ReportDto>(order, customer, product)!;
+```
 
-[!code-csharp[Triple-Source Composition · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+```csharp
+public static OrderDetailDto ComposeWithAction(OrderEntity order, CustomerEntity customer)
+{
+    var dto = Mapper.Compose<OrderDetailDto>(order, customer)!;
+    dto.CustomerName = $"[VIP] {dto.CustomerName}";
+    return dto;
+}
+
+```
 
 `Compose<T>` supports any number of sources (this guide demonstrates up to three). The primary source is located by matching the type declared in `[MapFrom]` (**position-independent — need not be the first argument**); remaining arguments must match the types declared in `[MapProperty]` attributes in order — resolution occurs at runtime by type.
 
@@ -119,7 +173,15 @@ Reporting scenarios often require a third source — simply add another paramete
 
 A list page contains many items—not just one. Use `ComposeList` for bulk composition:
 
-[!code-csharp[Batch Composition for Lists](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
+```csharp
+public static List<OrderDetailDto> ComposeList(OrderEntity[] orders, CustomerEntity[] customers)
+{
+    var sourceGroups = new object[orders.Length][];
+    for (int i = 0; i < orders.Length; i++)
+        sourceGroups[i] = new object[] { orders[i], customers[i] };
+    return Mapper.ComposeList<OrderDetailDto>(sourceGroups)!;
+}
+```
 
 `ComposeList` accepts a *jagged array of source objects*: the outer array represents one DTO per element; the inner array holds all source objects (primary + secondary) needed to compose that DTO. All inner arrays must have identical lengths — otherwise, misalignment occurs (see Common Pitfalls #3).
 
@@ -140,7 +202,10 @@ Important notes:
 
 When composition results require uniform post-processing (e.g., prefixing, formatting), use an inline `Action` callback:
 
-[!code-csharp[Post-Composition Processing](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L60)]
+```csharp
+public static OrderDetailDto ComposeWithInlineAction(OrderEntity order, CustomerEntity customer)
+    => Mapper.Compose<OrderDetailDto>(dto => dto.CustomerName = $"[Inline] {dto.CustomerName}", order, customer)!;
+```
 
 The callback executes after composition completes, receiving the composed DTO as its argument. Ideal for pre-rendering transformations in the presentation layer — avoids polluting mapping configurations.
 
@@ -150,7 +215,10 @@ The callback executes after composition completes, receiving the composed DTO as
 
 DTOs declaring cross-table secondary-source fields also generate reverse extensions — but only primary-source fields are written back:
 
-[!code-csharp[Compose Reverse Direct Mapping](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L83)]
+```csharp
+public static OrderEntity ComposeReverseDirect(OrderDetailDto dto)
+    => dto.MapToOrderEntity()!;
+```
 
 The reverse extension targets the primary entity declared in `[MapFrom]` (`MapToOrderEntity`). Secondary-source fields (e.g., customer info) are excluded from write-back — because secondary-source objects are not retained as references on the DTO, reverse mapping affects only the primary source. To persist changes to secondary sources, update those entities explicitly in the business layer.
 

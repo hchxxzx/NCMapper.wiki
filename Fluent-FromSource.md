@@ -10,13 +10,35 @@
 
 Runnable example (`dotnet run --scenario 103` for live validation):
 
-[!code-csharp[FromSource Shorthand: Single-field cross-source binding](~/samples/NCMapper.Samples/01-Fluent/FsModels.cs#FluentFromSource_Bindings)]
+```csharp
+cfg.For<FsOrderEntity, FsOrderDto>()
+   // Group block: multiple fields on the same sub-source (Map + Mask + FromJson modifiers attached)
+   .FromSource<FsCustomerSub>(c =>
+   {
+       c.Member(d => d.CustomerName).From(s => s.Name);
+       c.Member(d => d.CustomerPhone).Mask<MaskPhone>();
+       c.Member(d => d.Payload).FromJson();
+   })
+   // Shorthand: bind a single field to another sub-source (same dest as the group block -- sequential override demo)
+   .Member(d => d.CustomerName).FromSource<FsVendorSub>(s => s.VendorName);
+```
 
 **Grouped block (multiple fields from the same sub-source)** — Block receiver type is `FluentTypeConfig<TSubSource, TTarget>`. Inside the block, the fluent chain is identical to `For<TSubSource, TTarget>`, and field declarations follow the same three-part Member pattern: `From` / `Mask` / `FromJson` / `Convert`, etc., with the *sub-source* serving as the source anchor:
 
 Runnable example (`dotnet run --scenario 103` for live validation):
 
-[!code-csharp[FromSource Grouped Block: Multiple fields from same sub-source (From + Mask + FromJson)](~/samples/NCMapper.Samples/01-Fluent/FsModels.cs#FluentFromSource_Bindings)]
+```csharp
+cfg.For<FsOrderEntity, FsOrderDto>()
+   // Group block: multiple fields on the same sub-source (Map + Mask + FromJson modifiers attached)
+   .FromSource<FsCustomerSub>(c =>
+   {
+       c.Member(d => d.CustomerName).From(s => s.Name);
+       c.Member(d => d.CustomerPhone).Mask<MaskPhone>();
+       c.Member(d => d.Payload).FromJson();
+   })
+   // Shorthand: bind a single field to another sub-source (same dest as the group block -- sequential override demo)
+   .Member(d => d.CustomerName).FromSource<FsVendorSub>(s => s.VendorName);
+```
 
 ## Dual Runtime Surfaces
 

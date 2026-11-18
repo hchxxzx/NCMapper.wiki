@@ -125,33 +125,84 @@ public class OrderDtoNew
 
 ## Runnable Demo (Scenario 202)
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask)](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel)]
+```csharp
+public class MfOrder
+{
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_CreatedAt](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_CreatedAt)]
+```csharp
+public DateTime CreatedAt { get; set; }
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_Amount](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Amount)]
+```csharp
+public decimal Amount { get; set; }
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_Status](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Status)]
+```csharp
+public DayOfWeek Status { get; set; }
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_Duration](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_Duration)]
+```csharp
+public TimeSpan Duration { get; set; }
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_ShippedDate](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_ShippedDate)]
+```csharp
+public DateTime? ShippedDate { get; set; }
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrder_CardNo](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrder_CardNo)]
+```csharp
+    public decimal CardNo { get; set; }
+}
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto)]
+```csharp
+[MapFrom(typeof(MfOrder))]
+public class MfOrderDto
+{
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_CreatedAt](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_CreatedAt)]
+```csharp
+[MapFormat("yyyy-MM-dd")]
+[ConvertBack(typeof(MfParsers), nameof(MfParsers.ParseDateTime))]
+public string CreatedAt { get; set; } = "";
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_Amount](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Amount)]
+```csharp
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_Status](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Status)]
+[MapFormat("N2")]
+[ConvertBack(typeof(MfParsers), nameof(MfParsers.ParseDecimal))]
+public string Amount { get; set; } = "";
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_Duration](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_Duration)]
+```csharp
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_ShippedDate](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_ShippedDate)]
+[MapFormat("G")]
+[ConvertBack(typeof(MfParsers), nameof(MfParsers.ParseDayOfWeek))]
+public string Status { get; set; } = "";
+```
 
-[!code-csharp[Attribute-side `\[MapFormat\]` usage paired with `\[ConvertBack\]` for round-trip (full coverage: date, number, enum, TimeSpan, nullable, FormatThenMask) · MfOrderDto_CardNo](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_AttrChannel_MfOrderDto_CardNo)]
+```csharp
+
+[MapFormat("hh\\:mm")]
+[ConvertBack(typeof(MfParsers), nameof(MfParsers.ParseTimeSpan))]
+public string Duration { get; set; } = "";
+```
+
+```csharp
+
+[MapFormat("yyyy-MM-dd")]
+[ConvertBack(typeof(MfParsers), nameof(MfParsers.ParseNullableDateTime))]
+public string? ShippedDate { get; set; }
+```
+
+```csharp
+
+    [MapFormat("N2")]
+    [Mask(typeof(MfCardMask))]
+    [ConvertBack(typeof(MfParsers), nameof(MfParsers.ParseDecimal))]
+    public string CardNo { get; set; } = "";
+}
+```
 
 ## Related Pages
 

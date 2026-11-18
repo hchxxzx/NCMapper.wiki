@@ -52,9 +52,18 @@ public static class UserScenarios
 }
 ```
 
-[!code-csharp[Single object: auto-match by property name](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
-[!code-csharp[List mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ListMap)]
-[!code-csharp[With callback: enrich DTO post-mapping (e.g., prefix VIP users)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapWithAction)]
+```csharp
+public static UserDto SimpleNameMatch(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
+```csharp
+public static List<UserDto> ListMap(List<UserEntity> srcs)
+    => Mapper.MapList<UserEntity, UserDto>(srcs)!;
+```
+```csharp
+public static UserDto MapWithAction(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src, (s, t) => t.Name = $"[VIP] {s.Name}")!;
+```
 
 Three key points:
 
@@ -68,7 +77,19 @@ Three key points:
 
 For type pairs annotated with `[MapFrom]`, the source generator emits dedicated extension methods — eliminating runtime lookup of `Mapper.Map` entirely:
 
-[!code-csharp[Source-generated extension: `using NCMapper.Generated` + direct call](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#Core_Generated_EntryExtensions)]
+```csharp
+public static void GeneratedEntryTour(UserEntity src, UserDto existing, List<UserEntity> srcs)
+{
+    // Zero-delegate direct call (JIT-inlinable, hottest path)
+    _ = src.MapToUserDto();
+    // With Action callback
+    _ = src.MapToUserDto((s, t) => t.Name = t.Name.ToUpper());
+    // List mapping
+    _ = srcs.MapToUserDtoList();
+    // Update an existing target (void, zero allocation)
+    src.MapToUserDto(existing);
+}
+```
 
 These extensions execute the same generated logic as the unified `Mapper.Map` entry point — zero performance difference. Their advantage is **compile-time type safety**: incorrect type names cause compilation failures, and IDE navigation works out-of-the-box. Adoption is optional and team-preference–driven.
 
@@ -78,15 +99,39 @@ These extensions execute the same generated logic as the unified `Mapper.Map` en
 
 The save operation supports three distinct patterns, corresponding to different business needs:
 
-[!code-csharp[Reverse direct-call patterns: new instance / in-place update / with callback](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#Declarative_ReverseMap_New)]
+```csharp
+public static void ReverseMapTrio(UserDto dto, UserEntity entity)
+{
+    // Create: a fresh entity from the submitted DTO
+    _ = dto.MapToUserEntity();
+    // Update in place: the entity loaded by the edit page keeps its tracking info
+    dto.MapToUserEntity(entity);
+    // Update with callback: touch a timestamp after write-back
+    dto.MapToUserEntity(entity, (s, t) => t.CreatedAt = DateTime.Now);
+}
+```
 
 The reverse extension family offers six overloads (① new instance, ② in-place update, ③ new instance with callback, ④ in-place update with callback, ⑤ list new, ⑥ list with callback), automatically generated for every `[MapFrom]` DTO — **one declaration yields full bidirectional support**:
 
-[!code-csharp[All six reverse extension overloads](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ReverseExtensions)]
+```csharp
+public static UserEntity ReverseExtensions(UserDto src)
+{
+    var created = src.MapToUserEntity();                                      // (1) create a new entity
+    src.MapToUserEntity(created);                                             // (2) update an existing entity
+    var withAction = src.MapToUserEntity((s, t) => t.Name = $"[{s.Name}]");   // (3) create with callback
+    src.MapToUserEntity(created, (s, t) => { });                              // (4) update with callback
+    _ = new List<UserDto> { src }.MapToUserEntityList();                      // (5) list create
+    _ = new List<UserDto> { src }.MapToUserEntityList((s, t) => { });         // (6) list create with callback
+    return withAction!;
+}
+```
 
 In-place updates (i.e., no new object allocation) are handled by `Mapper.Map(src, target)`; corresponding extension methods mirror this signature exactly:
 
-[!code-csharp[Signature for updating existing target](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_UpdateExisting)]
+```csharp
+public static void UpdateExisting(UserEntity src, UserDto target)
+    => Mapper.Map(src, target);
+```
 
 ---
 
@@ -103,7 +148,10 @@ public class UserDotPathDto
 }
 ```
 
-[!code-csharp[Nested property access: flat-property auto-mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_DotPath)]
+```csharp
+public static UserDotPathDto DotPath(UserEntity src)
+    => Mapper.Map<UserEntity, UserDotPathDto>(src)!;
+```
 
 When explicit control is needed (e.g., non-matching names or deep paths), use `[MapProperty(typeof(SourceType), "Address.City")]` to declare dot-path expressions. During reverse mapping, flat properties can also write back to nested paths — if the source value is `null`, leaf fields are cleared (no stale values remain).
 
@@ -128,7 +176,10 @@ public class CustomerDto
 
 On save: `DisplayLabel` is *not* written back to the entity —
 
-[!code-csharp[Reverse mapping ignores display field (`DisplayLabel` not persisted)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapIgnore)]
+```csharp
+public static CustomerEntity BackwardMap(CustomerDto src)
+    => Mapper.Map<CustomerDto, CustomerEntity>(src)!;
+```
 
 `[MapIgnore]` supports three direction modes — choose based on field semantics:
 
@@ -215,12 +266,30 @@ public class CustomerDto
 
 All six `UserProfileService` business methods have runnable implementations (same type pairs, file `BasicScenarios.cs`):
 
-[!code-csharp[Read: single object](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
-[!code-csharp[Read: list](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ListMap)]
-[!code-csharp[Read: flattened nested address view](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_DotPath)]
-[!code-csharp[Update: new instance (reverse direct-call `MapToUserEntity`)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ReverseDirectExtension)]
-[!code-csharp[Update: in-place update (reverse direct-call with `target`)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ReverseDirectUpdate)]
-[!code-csharp[Update: save customer (display fields skipped automatically)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_ForwardMap)]
+```csharp
+public static UserDto SimpleNameMatch(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
+```csharp
+public static List<UserDto> ListMap(List<UserEntity> srcs)
+    => Mapper.MapList<UserEntity, UserDto>(srcs)!;
+```
+```csharp
+public static UserDotPathDto DotPath(UserEntity src)
+    => Mapper.Map<UserEntity, UserDotPathDto>(src)!;
+```
+```csharp
+public static UserEntity ReverseDirectExtension(UserDto src)
+    => src.MapToUserEntity()!;
+```
+```csharp
+public static void ReverseDirectUpdate(UserDto src, UserEntity target)
+    => src.MapToUserEntity(target);
+```
+```csharp
+public static CustomerDto ForwardMap(CustomerEntity src)
+    => Mapper.Map<CustomerEntity, CustomerDto>(src)!;
+```
 
 Reading order recommendation:  
 1. First examine the models — one `[MapFrom]` annotation delivers full bidirectional capability.  

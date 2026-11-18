@@ -38,11 +38,21 @@ Typical use cases for deep copy: edit-form snapshots, transaction rollbacks, aud
 
 Call `Mapper.DeepCopy(src)`:
 
-[!code-csharp[Same-type deep copy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
+```csharp
+public static UserEntity DeepCopySameType(UserEntity src)
+    => Mapper.DeepCopy(src)!;
+```
 
-[!code-csharp[Same-type deep copy · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
+```csharp
+public static UserEntity DeepCopyWithAction(UserEntity src)
+    => Mapper.DeepCopy(src, (s, t) => t.Name = $"[COPY] {s.Name}")!;
+```
 
-[!code-csharp[Same-type deep copy · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
+```csharp
+public static OrderEntity DeepCopyCrossType(OrderEntity src)
+    => Mapper.DeepCopy(src)!;
+
+```
 
 The result is a copy with identical type and content as the source, but with *no shared references*. Modifying any nested property of the copy leaves the source unaffected.
 
@@ -62,11 +72,21 @@ When copying same-type objects, `DeepCopy` uses deep-copy semantics; for cross-t
 
 To annotate the clone (e.g., add a log prefix), use the overload accepting an `Action` callback:
 
-[!code-csharp[Deep copy with callback](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
+```csharp
+public static UserEntity DeepCopySameType(UserEntity src)
+    => Mapper.DeepCopy(src)!;
+```
 
-[!code-csharp[Deep copy with callback · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
+```csharp
+public static UserEntity DeepCopyWithAction(UserEntity src)
+    => Mapper.DeepCopy(src, (s, t) => t.Name = $"[COPY] {s.Name}")!;
+```
 
-[!code-csharp[Deep copy with callback · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
+```csharp
+public static OrderEntity DeepCopyCrossType(OrderEntity src)
+    => Mapper.DeepCopy(src)!;
+
+```
 
 The callback receives the *target* (i.e., the copy) and executes *after* copying completes. Ideal for timestamping snapshots or adding audit markers.
 
@@ -76,11 +96,53 @@ The callback receives the *target* (i.e., the copy) and executes *after* copying
 
 NCMapper provides multiple deep-copy strategies, switchable at runtime via `DeepCopyProviderBase.Current`:
 
-[!code-csharp[Fast strategy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyFast)]
+```csharp
+public static UserEntity DeepCopyFast(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = new FastDeepCopyProvider();
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
-[!code-csharp[ExpressionTree strategy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
+```csharp
+public static UserEntity DeepCopyExpressionTree(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = new ExpressionTreeDeepCopyProvider();
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
-[!code-csharp[JSON strategy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
+```csharp
+public static UserEntity DeepCopyJson(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = DeepCopyProviderBase.JsonProvider;
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
 | Strategy | Characteristics | Use case |
 |----------|-----------------|----------|
@@ -114,7 +176,21 @@ Always wrap strategy switches in `try/finally` to restore `Current`, preventing 
 
 When the object graph contains collections, `DeepCopy` clones each element individually:
 
-[!code-csharp[List deep copy](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
+```csharp
+public static UserEntity DeepCopyJson(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = DeepCopyProviderBase.JsonProvider;
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
 Supported collection types include `List<T>`, arrays, `Dictionary<K,V>`, and `HashSet<T>`: new containers are created, elements are independently cloned, and no references are shared with the source collection.
 
@@ -133,7 +209,26 @@ Nested combinations (e.g., collections containing collections, or elements with 
 
 Recursive copying enforces a depth limit (default: `Mapper.MaxRecursionDepth`) to prevent runaway recursion on deeply nested or cyclic structures:
 
-[!code-csharp[Depth limit demo](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_MaxRecursionDepth)]
+```csharp
+public static string? DeepCopyWithLimitedDepth(UserEntity src)
+{
+    var saved = Mapper.MaxRecursionDepth;
+    try
+    {
+        Mapper.MaxRecursionDepth = 1;
+        Mapper.DeepCopy(src);
+        return null;
+    }
+    catch (MapException ex)
+    {
+        return $"{ex.GetType().Name}: {ex.Message}";
+    }
+    finally
+    {
+        Mapper.MaxRecursionDepth = saved;
+    }
+}
+```
 
 Exceeding the limit throws `MapException`. Production object graphs rarely hit this ceiling; if triggered, first inspect for *unintended cycles* (mutual object references) rather than blindly increasing the limit.
 

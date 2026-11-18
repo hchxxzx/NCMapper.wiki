@@ -43,7 +43,15 @@ app.Run();
 
 After registration, `IMapper` can be injected directly into controllers or services (same pattern as demo scenario `DI_ResolveMapper`):
 
-[!code-csharp[Generic Host DI: AddNCMapper Registration and IMapper Resolution](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
+```csharp
+public static IMapper ResolveMapper()
+{
+    var services = new ServiceCollection();
+    services.AddNCMapper();
+    var provider = services.BuildServiceProvider();
+    return provider.GetRequiredService<IMapper>();
+}
+```
 
 In a real-world project, it looks like this:
 

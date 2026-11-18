@@ -16,7 +16,10 @@ Core APIs: `Mapper.Validate()` / `MapValidator.ValidateMapping(srcType, tgtType)
 
 ### Usage
 
-[!code-csharp[Validate all types or a single type pair](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateMapping)]
+```csharp
+public static MapValidationResult ValidateMapping()
+    => MapValidator.ValidateMapping(typeof(UserEntity), typeof(UserDto));
+```
 
 ### Validation Result Levels
 
@@ -30,7 +33,10 @@ Core APIs: `Mapper.Validate()` / `MapValidator.ValidateMapping(srcType, tgtType)
 
 ### Usage
 
-[!code-csharp[Full scan / assembly-scoped validation / single type-pair validation](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
+```csharp
+public static List<MapValidationResult> ValidateAll()
+    => Mapper.Validate();
+```
 
 **Key Points**:
 
@@ -41,7 +47,10 @@ Core APIs: `Mapper.Validate()` / `MapValidator.ValidateMapping(srcType, tgtType)
 
 ### Validation Report Output
 
-[!code-csharp[Print validation report](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
+```csharp
+public static List<MapValidationResult> ValidateAll()
+    => Mapper.Validate();
+```
 
 ---
 
@@ -100,7 +109,24 @@ Beyond global toggling and `TextWriter` redirection, `MapTracer` supports two ad
 
 Setting `MapTracer.LogCallback` causes all trace output to be forwarded to that callback — useful for integration with `ILogger`, Serilog, or NLog:
 
-[!code-csharp[LogCallback integration with logging frameworks (collector pattern)](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceLogCallback)]
+```csharp
+public static int TraceLogCallback(UserEntity src)
+{
+    var messages = new List<string>();
+    MapTracer.LogCallback = msg => messages.Add(msg);
+    try
+    {
+        Mapper.TraceEnabled = true;
+        Mapper.Map<UserEntity, UserDto>(src);
+        return messages.Count;
+    }
+    finally
+    {
+        MapTracer.LogCallback = null;
+        Mapper.TraceEnabled = false;
+    }
+}
+```
 
 **Key Points**:
 
@@ -112,7 +138,21 @@ Setting `MapTracer.LogCallback` causes all trace output to be forwarded to that 
 
 `MapTraceOptions.Enable()` creates an *already-enabled* `MapTraceOptions` instance without modifying the global `GloballyEnabled` state:
 
-[!code-csharp[Capture trace report per call (MapTracer.Trace)](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Trace_PerCallOptions)]
+```csharp
+public static void PerCallTraceReport()
+{
+    var src = MakeSource();
+    // Trace is a forced-analysis mode (ignores the switch; the report is delivered via the return value -- not written to options.Output)
+    string report = MapTracer.Trace<TraceOrderEntity, TraceOrderDto>(src);
+
+    OutputHelper.Dump("607-per-call-report", "MapTraceOptions.Enable(writer) report (first 12 lines)",
+        report.Split('\n').Take(12).ToList());
+    // Assert: all four mapping-kind markers appear (direct/nested/convert/skipped); a miss means non-zero exit code
+    foreach (var marker in new[] { "direct", "nested", "convert", "skipped" })
+        if (!report.Contains(marker))
+            OutputHelper.Error($"607-per-call-report: Trace report missing {marker} marker (all four mapping kinds should be covered)");
+}
+```
 
 **Mapping Path Classification**: Each property in the trace report is labeled with its mapping strategy, enabling quick root-cause analysis:
 
@@ -184,7 +224,21 @@ catch (MapConfigurationException ex)
 
 `MapException` carries three diagnostic properties to precisely locate failure points inside `catch` blocks:
 
-[!code-csharp[Reading MapException's three diagnostic fields](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Infra_Validation_ExceptionFields)]
+```csharp
+public static string? ExceptionFields(UserEntity src)
+{
+    try
+    {
+        _ = Mapper.Map<UserEntity, BadDto>(src);
+        return null;
+    }
+    catch (MapException ex)
+    {
+        // The three diagnostic fields of MapException (PropertyName may be null for type-level failures)
+        return $"{ex.Message} | source={ex.SourceType?.Name} target={ex.TargetType?.Name} property={ex.PropertyName}";
+    }
+}
+```
 
 | Property | Type | Meaning |
 |---|---|---|
@@ -251,7 +305,21 @@ Mapper.ValidateOrThrow();
 
 When `MapTracer` is enabled, `DeepCopy`’s `Action` callback triggers a warning before execution, highlighting potential reference assignment risks:
 
-[!code-csharp[MapTracer-wrapped DeepCopy+Action reference warning](~/samples/NCMapper.Samples/06-Infrastructure/TraceScenarios.cs#Infra_Tracer_DeepCopyProbe)]
+```csharp
+public static UserEntity TracerDeepCopyProbe(UserEntity src)
+{
+    MapTracer.GloballyEnabled = true;
+    try
+    {
+        // Trace emits a warning when the Action assigns a reference property straight from src to tgt
+        return Mapper.DeepCopy(src, (s, t) => t.Name = $"[COPY] {s.Name}");
+    }
+    finally
+    {
+        MapTracer.GloballyEnabled = false;
+    }
+}
+```
 
 ## 6. Mapping Relationship Visualization Report
 
@@ -388,33 +456,222 @@ dotnet run --scenario 602
 
 Core example source code (single-point, same-source; runnable via `dotnet run --scenario` for verification):
 
-[!code-csharp[Full validation](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios)]
+```csharp
+public static class ValidationScenarios
+{
+```
 
-[!code-csharp[Full validation · ValidateAll](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
+```csharp
+public static List<MapValidationResult> ValidateAll()
+    => Mapper.Validate();
+```
 
-[!code-csharp[Full validation · ValidateMapping](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateMapping)]
+```csharp
+public static MapValidationResult ValidateMapping()
+    => MapValidator.ValidateMapping(typeof(UserEntity), typeof(UserDto));
+```
 
-[!code-csharp[Full validation · ValidateOrThrowDemo](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateOrThrowDemo)]
+```csharp
+public static string? ValidateOrThrowDemo()
+{
+    try
+    {
+        Mapper.ValidateOrThrow();
+        return null;
+    }
+    catch (MapException ex)
+    {
+        return $"{ex.GetType().Name}: {ex.Message}";
+    }
+}
+```
 
-[!code-csharp[Full validation · ValidateAssembly](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAssembly)]
+```csharp
+public static List<MapValidationResult> ValidateAssembly()
+    => Mapper.Validate(typeof(UserEntity).Assembly);
+```
 
-[!code-csharp[Full validation · MapNullSource](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_MapNullSource)]
+```csharp
+public static UserDto? MapNullSource()
+    => Mapper.Map<UserEntity, UserDto>(null!);
+```
 
-[!code-csharp[Full validation · TraceMapping](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceMapping)]
+```csharp
+public static UserDto TraceMapping(UserEntity src)
+{
+    MapTracer.GloballyEnabled = true;
+    var result = Mapper.Map<UserEntity, UserDto>(src)!;
+    MapTracer.GloballyEnabled = false;
+    return result;
+}
+```
 
-[!code-csharp[Full validation · TraceToWriter](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceToWriter)]
+```csharp
+public static int TraceToWriter(UserEntity src)
+{
+    var sw = new StringWriter();
+    Mapper.TraceEnabled = true;
+    Mapper.TraceOutput = sw;
+    Mapper.Map<UserEntity, UserDto>(src);
+    Mapper.TraceEnabled = false;
+    return sw.ToString().Split('\n').Length;
+}
+```
 
-[!code-csharp[Full validation · TraceLogCallback](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceLogCallback)]
+```csharp
+public static int TraceLogCallback(UserEntity src)
+{
+    var messages = new List<string>();
+    MapTracer.LogCallback = msg => messages.Add(msg);
+    try
+    {
+        Mapper.TraceEnabled = true;
+        Mapper.Map<UserEntity, UserDto>(src);
+        return messages.Count;
+    }
+    finally
+    {
+        MapTracer.LogCallback = null;
+        Mapper.TraceEnabled = false;
+    }
+}
+```
 
-[!code-csharp[Full validation · TraceOptionsFactory](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_TraceOptionsFactory)]
+```csharp
+public static bool TraceOptionsFactory()
+{
+    var opts = MapTraceOptions.Enable();
+    return opts.Enabled;
+}
+```
 
-[!code-csharp[Full validation · ToggleValidationSwitch](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ToggleValidationSwitch)]
+```csharp
+public static (int OffCount, int OnCount) ToggleValidationSwitch()
+{
+    Mapper.ValidationEnabled = false;
+    int off;
+    try { off = ValidateAll().Count; }
+    finally { Mapper.ValidationEnabled = true; }
+    return (off, ValidateAll().Count);
+}
+```
 
-[!code-csharp[Full validation · PrintReportToWriters](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_PrintReportToWriters)]
+```csharp
+public static (string Filtered, string Full) PrintReportToWriters()
+{
+    var reportResults = new List<MapValidationResult>
+    {
+        new() { SourceType = typeof(UserEntity), TargetType = typeof(UserDto),
+                Level = MapValidationLevel.OK, MappedCount = 5, TotalCount = 5 },
+        new() { SourceType = typeof(UserEntity), TargetType = typeof(BadDto),
+                Level = MapValidationLevel.Warn, MappedCount = 0, TotalCount = 1,
+                UnmappedProperties = new List<string> { "Id" } },
+    };
+    var swFiltered = new StringWriter();
+    MapValidator.PrintReport(reportResults, swFiltered);
+    var swFull = new StringWriter();
+    MapValidator.PrintReport(reportResults, swFull, showOk: true);
+    return (swFiltered.ToString(), swFull.ToString());
+}
+```
 
-[!code-csharp[Full validation · DiagnoseError](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_DiagnoseError)]
+```csharp
+public static string? DiagnoseError()
+{
+    try
+    {
+        var entity = new UserEntity { Id = 1, Name = "Test" };
+        Mapper.Map<UserEntity, BadDto>(entity);
+        return null;
+    }
+    catch (MapException ex)
+    {
+        return $"{ex.GetType().Name}: {ex.Message}";
+    }
+}
+```
 
-[!code-csharp[Full validation · Run](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_Run)]
+```csharp
+
+    // ===== Scenario registration entry =====
+    public static void Run()
+    {
+    var results = ValidationScenarios.ValidateAll();
+    OutputHelper.Dump("602-validate-all", $"Count: {results.Count}", results.Select(r => new { r.Level, r.Message }).ToList());
+    // hardening (expected-value source: "scan all type pairs annotated with [MapFrom]" semantics)
+    if (results.Count <= 0 || !results.Any(r => r.TargetType == typeof(UserDto)))
+        OutputHelper.Error($"602-validate-all: Validate() should scan [MapFrom] pairs including UserEntity→UserDto (actual: {results.Count} results)");
+
+    var single = ValidationScenarios.ValidateMapping();
+    OutputHelper.Dump("602-validate-single", "UserEntity→UserDto", new { single.Level, single.Message });
+    // hardening (source: MapValidationResult field contract -- MappedCount/TotalCount structural consistency)
+    if (single.MappedCount <= 0 || single.TotalCount < single.MappedCount)
+        OutputHelper.Error($"602-validate-single: UserEntity→UserDto should map ≥1 property with TotalCount ≥ MappedCount (actual: {single.MappedCount}/{single.TotalCount})");
+
+    var validateThrow = ValidationScenarios.ValidateOrThrowDemo();
+    OutputHelper.DumpExpectedFailure("602-validate-or-throw", "ValidateOrThrow", validateThrow ?? "PASS");
+    // hardening (source: "throw MapConfigurationException when Error-level results exist" -- must throw when the assembly contains an Error-level pair)
+    if (validateThrow == null || !validateThrow.Contains("Exception"))
+        OutputHelper.Error($"602-validate-or-throw: Error-level results should throw a NCMapper exception (actual: {validateThrow ?? "no exception"})");
+
+    var assemblyResults = ValidationScenarios.ValidateAssembly();
+    OutputHelper.Dump("602-validate-assembly", $"Assembly results: {assemblyResults.Count}", "");
+    // hardening (expected-value source: Validate(assembly) assembly-specific overload -- results include type pairs inside that assembly)
+    if (!assemblyResults.Any(r => r.TargetType == typeof(UserDto)))
+        OutputHelper.Error("602-validate-assembly: assembly-scoped Validate should include UserEntity→UserDto pair");
+
+    var nullResult = ValidationScenarios.MapNullSource();
+    OutputHelper.Dump("602-map-null", "Map(null)", nullResult == null ? "null ✓" : "unexpected");
+    // hardening (expected-value source: NCMapper null semantics "what comes in goes out unchanged" -- mapping a null source returns null)
+    if (nullResult != null)
+        OutputHelper.Error("602-map-null: Map(null) should return null (null passes through)");
+
+    var src = new UserEntity { Id = 1, Name = "Trace", Age = 25, Email = "trace@test.com" };
+    var traceLines = ValidationScenarios.TraceToWriter(src);
+    OutputHelper.Dump("602-trace-writer", $"StringWriter lines", traceLines);
+    // hardening (expected-value source: Trace output-channel contract -- StringWriter captures at least 1 line)
+    if (traceLines < 1)
+        OutputHelper.Error($"602-trace-writer: Trace output should capture at least 1 line (actual: {traceLines})");
+
+    var logCount = ValidationScenarios.TraceLogCallback(src);
+    OutputHelper.Dump("602-trace-logcallback", $"LogCallback messages", logCount);
+    // hardening (expected-value source: LogCallback integration contract)
+    if (logCount < 1)
+        OutputHelper.Error($"602-trace-logcallback: LogCallback should capture at least 1 message (actual: {logCount})");
+
+    var traced = ValidationScenarios.TraceMapping(src);
+    OutputHelper.Dump("602-trace-mapping", src, traced);
+    // hardening (structural: the Trace switch does not affect mapping results -- output fields stay complete)
+    if (traced.Name != "Trace" || traced.Email != "trace@test.com")
+        OutputHelper.Error($"602-trace-mapping: tracing should not alter mapping output (actual: {traced.Name}/{traced.Email})");
+
+    var errorDiag = ValidationScenarios.DiagnoseError();
+    OutputHelper.Dump("602-error-diagnostics", "int→string built-in conversion (no exception path)", errorDiag ?? "no exception (converted)");
+    // hardening (measured correction: int->string goes through the built-in conversion without throwing -- the original DumpExpectedFailure label vs. the actual behavior
+    // contradiction was adjudicated into a compatible-conversion demo (boss approved option B); the MapException runtime-trigger demo is carried by f9 empty-string enumeration / depth-limit overflow)
+    if (errorDiag != null && !errorDiag.Contains("Exception"))
+        OutputHelper.Error($"602-error-diagnostics: thrown exception should be a NCMapper exception type (actual: {errorDiag})");
+
+    // supplemental demo (ValidationEnabled switch dual-state; expected-value source: ValidationEnabled contract -- when !ValidationEnabled
+    // Validate() always returns an empty list; after restoring true it is non-empty -- the [MapFrom] pairs sharing the same source as 602-validate-all do exist)
+    var (offCount, onCount) = ValidationScenarios.ToggleValidationSwitch();
+    OutputHelper.Dump("602-validation-toggle", $"Off={offCount}, Restored={onCount}", "");
+    if (offCount != 0 || onCount <= 0)
+        OutputHelper.Error($"602-validation-toggle: ValidationEnabled=false should yield 0 results, restored should be >0 (actual: {offCount}/{onCount})");
+
+    // supplemental demo (PrintReport overload dual-state; expected-value source: MapValidator showOk parameter contract -- showOk=false skips the OK row
+    // (report rows contain TargetType.Name while title/statistics rows contain no type name; "UserDto" is not a substring of "UserEntity"/"BadDto", so no collision);
+    // :388 titles in both languages contain NCMapper (ErrorMessages.cs:945-948); :406 tail is a hardcoded separator line of 42 "=" characters)
+    var (reportFiltered, reportFull) = ValidationScenarios.PrintReportToWriters();
+    OutputHelper.Dump("602-print-report", $"Filtered lines: {reportFiltered.Split('\n').Length}, Full lines: {reportFull.Split('\n').Length}", "");
+    if (!reportFiltered.Contains("BadDto") || reportFiltered.Contains("UserDto"))
+        OutputHelper.Error("602-print-report: default showOk=false should drop the OK row (UserDto) and keep the Warn row (BadDto)");
+    if (!reportFull.Contains("UserDto") || !reportFull.Contains("NCMapper")
+        || !reportFull.Contains("=========================================="))
+        OutputHelper.Error("602-print-report: showOk=true should print all rows with title and 42-equals trailing separator");
+    }
+}
+```
 
 Source code resides in `samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs`, covering sub-scenarios such as `Validate`, `ValidateMapping`, `ValidateOrThrow`, `TraceToWriter`, `TraceLogCallback`, and more.
 

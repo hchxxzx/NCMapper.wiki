@@ -75,7 +75,10 @@ public class CustomerDto
 
 The calling code remains unchanged — mapping proceeds normally (identical to demo scenario `Mask_ConvertUsing`):
 
-[!code-csharp[Masking via converter declaration](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_MaskedCustomerMap)]
+```csharp
+public static CustomerDto MaskedCustomerMap(CustomerEntity src)
+    => Mapper.Map<CustomerEntity, CustomerDto>(src)!;
+```
 
 Recommendation: Use `[Mask]` with built-in rules for common patterns (phone, ID, etc.). Use `[Convert]` + custom converters for organization-specific conventions.
 
@@ -85,7 +88,17 @@ Recommendation: Use `[Mask]` with built-in rules for common patterns (phone, ID,
 
 Prefer to keep DTOs free of masking annotations? The Fluent API offers an equivalent chainable terminal method `.Mask<TMask>()`, declared inside the configuration class’s `Member` section:
 
-[!code-csharp[Fluent API equivalent: .Member().Mask<TMask>()](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]
+```csharp
+public static void Configure(FluentMappingConfig cfg)
+{
+    cfg.For<ChainOrderEntity, ChainOrderDto>()
+       .Member(d => d.OrderId).From(s => s.Id)
+       .Member(d => d.CustomerName).From(s => s.Customer.Name)
+       .Member(d => d.InternalNote).Ignore()
+       .Member(d => d.CustomerPhone).Mask<MaskPhone>()
+       .AfterMapping(ApplyComputedFields);
+}
+```
 
 Here, `TMask` is the masking implementation type (must implement `IMask`, e.g., `MaskPhone`, `MaskIdCard`, `MaskBankCard`, `MaskEmail`, or `MaskChineseName`). The target property is bound via `.Member(d => d.CustomerPhone)` — **no need to repeat the field type inside `Mask<>`**. If `.From(...)` is omitted, the source property is resolved automatically by name; alternatively, you may explicitly specify the source using `.From(s => s.X)` before applying masking (enabling combinations not expressible in attribute-based syntax).
 
@@ -97,9 +110,19 @@ Both approaches are semantically equivalent (and subject to the same mutual-excl
 
 Overseas deployments require phone numbers to be masked per local regulations — **without changing DTO attributes**, swap the masking implementation at runtime:
 
-[!code-csharp[Mask provider: inspect current implementation via Resolve](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResolveMask)]
-[!code-csharp[Mask provider: globally override via Override](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
-[!code-csharp[Mask provider: restore built-in defaults via Reset](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResetMasks)]
+```csharp
+public static IMask ResolveMask<TMask>() where TMask : IMask
+    => MaskProvider.Resolve(typeof(TMask));
+```
+```csharp
+public static void OverrideMask<TMask>(IMask impl) where TMask : IMask
+    => MaskProvider.Override<TMask>(impl);
+```
+```csharp
+public static void ResetMasks()
+    => MaskProvider.Clear();
+
+```
 
 Overrides apply globally (all mappings using `MaskPhone` switch simultaneously), making them ideal for environment-specific setup at application startup. Frequent switching per request is discouraged.
 
@@ -109,7 +132,34 @@ Overrides apply globally (all mappings using `MaskPhone` switch simultaneously),
 
 Validation before deployment: compare all 9 built-in masking outputs side-by-side against original values to confirm every field is actually masked:
 
-[!code-csharp[Built-in nine masking types demo](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_BuiltinNine)]
+```csharp
+public static void BuiltinNineDemo()
+{
+    var samples = new (string Name, IMask Impl, string Raw)[]
+    {
+        ("MaskPhone",        new NCMapper.MaskPhone(),        "13812345678"),
+        ("MaskIdCard",       new NCMapper.MaskIdCard(),       "110101199001011234"),
+        ("MaskBankCard",     new NCMapper.MaskBankCard(),     "6222020200112233"),
+        ("MaskEmail",        new NCMapper.MaskEmail(),        "user@example.com"),
+        ("MaskChineseName",  new NCMapper.MaskChineseName(),  "张三丰"),
+        ("MaskAddress",      new NCMapper.MaskAddress(),      "北京市海淀区中关村大街1号"),
+        ("MaskIp",           new NCMapper.MaskIp(),           "192.168.10.23"),
+        ("MaskLicensePlate", new NCMapper.MaskLicensePlate(), "京A12345"),
+        ("MaskLandline",     new NCMapper.MaskLandline(),     "010-66886688"),
+    };
+
+    // Anonymous type instead of ValueTuple: OutputHelper.Dump goes through System.Text.Json serialization,
+    // tuple Item1/Item2/Item3 are fields not properties, ignored by the serializer by default -> output would be all empty objects {}
+    var rows = samples
+        .Select(x => new { Name = x.Name, Raw = x.Raw, Masked = x.Impl.Mask(x.Raw) })
+        .ToList();
+    OutputHelper.Dump("605-builtin-nine", $"Built-in mask implementations ({rows.Count} total, raw → masked)", rows);
+    // Assert: each implementation's masked output must differ from the raw value and contain the mask character (anti "fake mask" -- unchanged output means the demo is void)
+    foreach (var r in rows)
+        if (r.Masked == r.Raw || !r.Masked.Contains('*'))
+            OutputHelper.Error($"605-builtin-nine: {r.Name} masked output invalid (unchanged or no mask character)");
+}
+```
 
 The sample includes a strict assertion worth adopting in your test suite: **masked output must differ from the original value *and* contain masking symbols** — preventing “false masking” (e.g., misconfigured rules resulting in plaintext output mistakenly assumed to be masked).
 
@@ -170,15 +220,31 @@ public class CustomerMaskedDto
 
 Step 3 — “Page Service (Mapping = Automatic Masking)” — runnable version where `Phone` renders as `138****5678`:
 
-[!code-csharp[Page service GET: mapping triggers masking](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MaskingCustomerGet)]
+```csharp
+public static CustomerMaskedDto MaskingCustomerGet(CustomerEntity entity)
+    => Mapper.Map<CustomerEntity, CustomerMaskedDto>(entity)!;
+```
 
 Step 4 — “Environment-Based Strategy Switch (executed once at app startup)” — runnable wrapper for `MaskProvider.Override<MaskPhone>(new JapanPhoneMask())` (domestic deployments retain built-in defaults — zero code required):
 
-[!code-csharp[Environment-based Override registration (startup-time only)](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
+```csharp
+public static void OverrideMask<TMask>(IMask impl) where TMask : IMask
+    => MaskProvider.Override<TMask>(impl);
+```
 
 Step 5 — “Production Smoke Test (place in unit tests)” — runnable hard assertion guarding against “false masking”:
 
-[!code-csharp[Smoke test: masked output must differ from original](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MaskingSmokeTour)]
+```csharp
+public static void MaskingSmokeTour()
+{
+    var entity = new CustomerEntity { Name = "Sample", Phone = "13812345678" };
+    var dto = MaskingCustomerGet(entity);
+
+    // Hard assert: masked output must differ from raw and contain the mask character
+    if (dto.Phone == entity.Phone)
+        throw new InvalidOperationException("phone not masked, release blocked");
+}
+```
 
 Recommended reading order: Entity (plaintext storage) → DTO (`[Mask]` declares rules) → Service (one-line mapping activates masking) → Startup config (environment-driven strategy swap) → Smoke assertion (prevents misconfiguration).
 

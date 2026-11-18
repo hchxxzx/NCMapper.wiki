@@ -14,11 +14,31 @@ Here, “same type pair” is determined by **unordered type pair**: `{S, T}` an
 
 Runnable example (`dotnet run --scenario 101` for live validation):
 
-[!code-csharp[Fluent Basic Chain: Three-Part Member Syntax — From/Ignore/Mask + AfterMapping Chaining](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper)]
+```csharp
+[MapperConfig]
+public class ChainOrderMapper
+{
+```
 
-[!code-csharp[Fluent Basic Chain: Three-Part Member Syntax — From/Ignore/Mask + AfterMapping Chaining · Configure](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]
+```csharp
+public static void Configure(FluentMappingConfig cfg)
+{
+    cfg.For<ChainOrderEntity, ChainOrderDto>()
+       .Member(d => d.OrderId).From(s => s.Id)
+       .Member(d => d.CustomerName).From(s => s.Customer.Name)
+       .Member(d => d.InternalNote).Ignore()
+       .Member(d => d.CustomerPhone).Mask<MaskPhone>()
+       .AfterMapping(ApplyComputedFields);
+}
+```
 
-[!code-csharp[Fluent Basic Chain: Three-Part Member Syntax — From/Ignore/Mask + AfterMapping Chaining · ApplyComputedFields](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_ApplyComputedFields)]
+```csharp
+    public static void ApplyComputedFields(ChainOrderEntity src, ChainOrderDto dst)
+    {
+        dst.TotalWeight = src.Items.Sum(i => i.Weight);
+    }
+}
+```
 
 At compile time, the source generator scans the `Configure` method body and emits a `GeneratedMapper` mapping method **identical in behavior** to the one produced by the `[MapFrom]` channel (6 forward variants + 4 reverse variants, deep copy, registration). At runtime, there is zero behavioral difference.
 
@@ -29,7 +49,19 @@ Field-level declarations follow the **Three-Part Member Syntax**:
 
 Runnable version (`Order`/`OrderDto` type pair, centralized `[MapperConfig]` declaration, scenario menu not attached):
 
-[!code-csharp[Three-Part Chain: Anchor → Explicit Source → Transform / Name-Match Omission of From / Mask / Ignore](~/samples/NCMapper.Samples/01-Fluent/FluentBasicsScenarios.cs#FluentBasics_OrderChain_Configure)]
+```csharp
+public static void Configure(FluentMappingConfig cfg)
+{
+    cfg.For<Order, OrderDto>()
+       .Member(d => d.AmountText)                                     // anchor
+           .From(s => s.Amount)                                       // explicit source (names differ)
+           .Format("N2")                                              // transform
+           .ConvertBack<decimal>((dto, text) => ParseAmount(text))     // reverse: whole DTO + field value -> entity
+                                                                      //   (write-back target resolved from the lambda body; names differ, so declared explicitly)
+       .Member(d => d.Phone).Mask<MaskPhone>()                        // From omitted: same-name source property by target field name
+       .Member(d => d.Secret).Ignore();                               // ignore-only terminal state
+}
+```
 
 - **Part I (Anchor)**: `Member<TProp>(dest)` anchors the target property (single-segment pure property path). `TProp` is inferred from the lambda — this generic parameter disappears from subsequent field-stage method signatures. Returns the field "head" configurator `MemberHead`.
 - **Part II (Header Declaration)**: One of `From`, `FromSource` (shorthand), or `Ignore`. **Only one header declaration is allowed per field**. `From`/`FromSource` return the field configuration object `MemberConfig`; `Ignore` returns the terminal `AfterIgnore` (final state — see *Ignore Family*).
@@ -74,7 +106,13 @@ Override capability resides in a **single-signature optional parameter** `bool o
 
 Runnable example (`dotnet run --scenario 102` for live validation; override-gate as optional parameter):
 
-[!code-csharp[OverrideIgnore Gate — Chained Declaration](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Ignore)]
+```csharp
+// Pair B: directional ignore + global-ignore exemption gate
+cfg.For<CvDirectionEntity, CvDirectionDto>()
+   .Member(d => d.Tag).Ignore(Direction.ToDto)        // ignore forward direction only (reverse still derives as usual)
+   .Member(d => d.AuditNote).Ignore(Direction.ToEntity) // ignore reverse direction only (forward still maps as usual)
+   .Member(d => d.RowVersion).From(s => s.RowVersion, overrideIgnore: true); // global IgnoreNames hit still generates the mapping
+```
 
 Declaring both `overrideIgnore = true` and `Ignore()` on the same field remains contradictory (unambiguous within declaration surface; fails fast with `NCMAP_F23`/`NCMAP_F17`).
 
@@ -84,7 +122,13 @@ Declaring both `overrideIgnore = true` and `Ignore()` on the same field remains 
 
 Runnable example (`dotnet run --scenario 102` for live validation):
 
-[!code-csharp[Ignore Direction Overload: ToDto/ToEntity Directional Ignore](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Ignore)]
+```csharp
+// Pair B: directional ignore + global-ignore exemption gate
+cfg.For<CvDirectionEntity, CvDirectionDto>()
+   .Member(d => d.Tag).Ignore(Direction.ToDto)        // ignore forward direction only (reverse still derives as usual)
+   .Member(d => d.AuditNote).Ignore(Direction.ToEntity) // ignore reverse direction only (forward still maps as usual)
+   .Member(d => d.RowVersion).From(s => s.RowVersion, overrideIgnore: true); // global IgnoreNames hit still generates the mapping
+```
 
 Omitting the direction (bare `Ignore()`) equals bidirectional ignore (`Both` semantics).
 
@@ -158,9 +202,20 @@ These three similarly named tree-related declarations have **different semantics
 
 Runnable example (`dotnet run --scenario 101` validates live; `Tree()` custom triplet pair-level config shown below):
 
-[!code-csharp[Tree terminal: Custom triplet (Key/ParentKey/Nodes) pair-level config](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_TreeNodeMapper)]
+```csharp
+[MapperConfig]
+public class TreeNodeMapper
+{
+```
 
-[!code-csharp[Tree terminal: Custom triplet (Key/ParentKey/Nodes) pair-level config · Configure](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_TreeNodeMapper_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        cfg.For<TreeNodeEntity, TreeNodeDto>()
+           .Tree("Key", "ParentKey", "Nodes");
+    }
+}
+```
 
 | Declaration | Granularity | Semantics |
 |-------------|-------------|-----------|

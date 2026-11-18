@@ -58,17 +58,43 @@ public class OrderFluentConfig
 
 ## Runnable Demo (Scenario 202)
 
-[!code-csharp[Fluent-side `.Format` terminal paired with `.ConvertBack` for round-trip mapping (same context, guards, and output as attribute-based channel)](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_FluentChannel)]
+```csharp
+public class MfFluentDto
+{
+```
 
-[!code-csharp[Fluent-side `.Format` terminal paired with `.ConvertBack` for round-trip mapping (same context, guards, and output as attribute-based channel) · MfFluentDto_CreatedAt](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_FluentChannel_MfFluentDto_CreatedAt)]
+```csharp
+public string CreatedAt { get; set; } = "";
+```
 
-[!code-csharp[Fluent-side `.Format` terminal paired with `.ConvertBack` for round-trip mapping (same context, guards, and output as attribute-based channel) · MfFluentDto_Amount](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_FluentChannel_MfFluentDto_Amount)]
+```csharp
+public string Amount { get; set; } = "";
+```
 
-[!code-csharp[Fluent-side `.Format` terminal paired with `.ConvertBack` for round-trip mapping (same context, guards, and output as attribute-based channel) · MfFluentDto_ShippedDate](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_FluentChannel_MfFluentDto_ShippedDate)]
+```csharp
+    public string? ShippedDate { get; set; }
+}
+```
 
-[!code-csharp[Fluent-side `.Format` terminal paired with `.ConvertBack` for round-trip mapping (same context, guards, and output as attribute-based channel) · MfFluentConfig](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_FluentChannel_MfFluentConfig)]
+```csharp
+[MapperConfig]
+public class MfFluentConfig
+{
+```
 
-[!code-csharp[Fluent-side `.Format` terminal paired with `.ConvertBack` for round-trip mapping (same context, guards, and output as attribute-based channel) · MfFluentConfig_Configure](~/samples/NCMapper.Samples/06-MapFormat/MfModels.cs#MapFormat_FluentChannel_MfFluentConfig_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        cfg.For<MfOrder, MfFluentDto>()
+           .Member(d => d.CreatedAt).Format("yyyy-MM-dd")
+           .Member(d => d.Amount).Format("N2")
+           .Member(d => d.ShippedDate).Format("yyyy-MM-dd")
+           .Member(d => d.CreatedAt).ConvertBack<DateTime>(MfParsers.ParseDateTime)
+           .Member(d => d.Amount).ConvertBack<decimal>(MfParsers.ParseDecimal)
+           .Member(d => d.ShippedDate!).ConvertBack<DateTime?>(MfParsers.ParseNullableDateTime);
+    }
+}
+```
 
 ## Related Pages
 

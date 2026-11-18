@@ -46,15 +46,29 @@ When the condition evaluates to `false`, assignment to the property is skipped. 
 
 Predicate declared on the DTO itself: `public static bool HasContent(string)` matches the T1 field-value shape (`dotnet run --scenario 105`):
 
-[!code-csharp[Attribute-side `\[MapWhen\]` property-level guard](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto)]
+```csharp
+[MapFrom(typeof(MwItemEntity))]
+public class MwAttrItemDto
+{
+```
 
-[!code-csharp[Attribute-side `\[MapWhen\]` property-level guard · Id](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_Id)]
+```csharp
+public int Id { get; set; }
+```
 
-[!code-csharp[Attribute-side `\[MapWhen\]` property-level guard · Name](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_Name)]
+```csharp
+[MapWhen(nameof(HasContent))]
+public string Name { get; set; } = "";
+```
 
-[!code-csharp[Attribute-side `\[MapWhen\]` property-level guard · Score](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_Score)]
+```csharp
+public int Score { get; set; }
+```
 
-[!code-csharp[Attribute-side `\[MapWhen\]` property-level guard · HasContent](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_HasContent)]
+```csharp
+    public static bool HasContent(string value) => !string.IsNullOrWhiteSpace(value);
+}
+```
 
 ## 2. `[MapSubclass]`: Polymorphic Subtype Registration
 
@@ -107,23 +121,59 @@ Two distinct perspectives — keep them separate:
 
 Attribute-side multi-instance registration on a base-class DTO (`dotnet run --scenario 107`):
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto)]
+```csharp
+[MapFrom(typeof(ScAnimalEntity))]
+[MapSubclass(typeof(ScDogEntity), typeof(ScAttrDogDto))]
+[MapSubclass(typeof(ScCatEntity), typeof(ScAttrCatDto))]
+public class ScAttrAnimalDto
+{
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · ScAttrAnimalDto_Name](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrAnimalDto_Name)]
+```csharp
+public string Name { get; set; } = "";
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · ScAttrAnimalDto_Weight](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrAnimalDto_Weight)]
+```csharp
+    public double Weight { get; set; }
+}
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · ScAttrDogDto](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrDogDto)]
+```csharp
+public class ScAttrDogDto : ScAttrAnimalDto
+{
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · ScAttrDogDto_Breed](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrDogDto_Breed)]
+```csharp
+    public string Breed { get; set; } = "";
+}
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · ScAttrCatDto](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrCatDto)]
+```csharp
+public class ScAttrCatDto : ScAttrAnimalDto
+{
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · ScAttrCatDto_Indoor](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrCatDto_Indoor)]
+```csharp
+    public bool Indoor { get; set; }
+}
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · SubclassFluentMapper](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_SubclassFluentMapper)]
+```csharp
+[MapperConfig]
+public class SubclassFluentMapper
+{
+```
 
-[!code-csharp[Fluent-level registration vs. attribute-side multi-instance registration · SubclassFluentMapper_Configure](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_SubclassFluentMapper_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        // Pair-level terminal: register two subtype pairs (generic constraints CS0311/CS0314 intercepted at the call site -- a wrong inheritance relation fails to compile)
+        cfg.For<ScAnimalEntity, ScAnimalDto>()
+           .MapSubclass<ScDogEntity, ScDogDto>()
+           .MapSubclass<ScCatEntity, ScCatDto>();
+    }
+}
+```
 
 ## 3. `[assembly: MapDefaults]`: Global Default Configuration
 
@@ -212,11 +262,48 @@ For details on MSBuild channel, reflection fallback, and freezing behavior, see 
 
 Run `dotnet run --scenario 606` to verify result consistency between per-property annotation and global configuration versions:
 
-[!code-csharp[Global configuration in effect (MapGlobal)](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal)]
+```csharp
+public static GlobalCfgUserDtoGlobal MapGlobal(GlobalCfgUserEntity src)
+    => Mapper.Map<GlobalCfgUserEntity, GlobalCfgUserDtoGlobal>(src)!;
+```
 
-[!code-csharp[Global configuration in effect (MapGlobal) · RunSummary](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_RunSummary)]
+```csharp
+public static string RunSummary()
+{
+    var src = MakeEntity();
+    var explicitDto = MapExplicit(src);
+    var globalDto = MapGlobal(src);
 
-[!code-csharp[Global configuration in effect (MapGlobal) · Run](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_Run)]
+    // Consistency check: the per-property attribute version and the global-config version produce identical results
+    var consistent = explicitDto.Id == globalDto.Id
+        && explicitDto.UserName == globalDto.UserName
+        && explicitDto.PhoneNumber == globalDto.PhoneNumber;
+
+    var view = Mapper.GetGlobalConfig();
+    var summary = string.Join(Environment.NewLine,
+        "[606_GlobalConfig] Migration comparison: attribute annotations → global config",
+        $"  Explicit-annotation version: Id={explicitDto.Id} UserName={explicitDto.UserName} Phone={explicitDto.PhoneNumber} RowVersion={(explicitDto.RowVersion.Length == 0 ? "(ignored)" : $"{explicitDto.RowVersion.Length}B")}",
+        $"  Global-config version      : Id={globalDto.Id} UserName={globalDto.UserName} Phone={globalDto.PhoneNumber} RowVersion={(globalDto.RowVersion.Length == 0 ? "(ignored)" : $"{globalDto.RowVersion.Length}B")}",
+        $"  Paths consistent           : {(consistent ? "✅ yes" : "❌ no")}",
+        $"  Frozen config              : NamingStrategy={view?.NamingStrategy}, IgnoreNames=[{string.Join(",", view?.IgnoreNames ?? [])}]");
+
+    if (!consistent)
+        throw new InvalidOperationException("Migration comparison failed: explicit-annotation version and global-config version produced inconsistent mapping results");
+
+    return summary;
+}
+```
+
+```csharp
+public static void Run()
+{
+    Console.WriteLine(RunSummary());
+    Console.WriteLine(F7ToEntityIgnoreReverse());
+    StrategyAndIgnoreDemo();
+    FluentInteractDemo();
+}
+
+```
 
 ## 4. `MapCtorParam`: Attribute-Side Absence Explanation
 

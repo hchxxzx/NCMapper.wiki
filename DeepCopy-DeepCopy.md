@@ -19,7 +19,11 @@ Core APIs: `Mapper.DeepCopy<T>(src)` / `Mapper.DeepCopy<T>(src, Action)`
 
 Creates a fully independent copy of the source object, including all nested reference types.
 
-[!code-csharp[Deep copy of nested reference types — full replication](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
+```csharp
+public static OrderEntity DeepCopyCrossType(OrderEntity src)
+    => Mapper.DeepCopy(src)!;
+
+```
 
 **Key points**:
 
@@ -31,7 +35,10 @@ Creates a fully independent copy of the source object, including all nested refe
 
 ## 2. Deep Copy with Action Callback
 
-[!code-csharp[Deep copy + Action callback](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
+```csharp
+public static UserEntity DeepCopyWithAction(UserEntity src)
+    => Mapper.DeepCopy(src, (s, t) => t.Name = $"[COPY] {s.Name}")!;
+```
 
 > ⚠️ **Reference Assignment Pitfall**: The `Action` receives both `src` and `tgt` parameters. Assigning a reference-type property from `src` directly to `tgt` inside the action (e.g., `tgt.Address = src.Address`) **violates deep-copy semantics**, causing `tgt` and `src` to share the same referenced object — subsequent modifications to either will affect the other.
 >
@@ -75,8 +82,36 @@ Deep-copy strategies are defined by the `DeepCopyStrategy` enum, with three valu
 
 Switch globally via `DeepCopyProviderBase.Current`. Alternatively, configure via `NCMapperOptions.DeepCopyStrategy` property or the `DeepCopyStrategy` key in `appsettings.json` (string values: `"Fast"` / `"ExpressionTree"` / `"Json"`, default `"Fast"`). Both are equivalent — `NCMapperOptions.Apply()` maps the enum to `DeepCopyProviderBase.Current`:
 
-[!code-csharp[Deep copy strategy switch: ExpressionTree](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
-[!code-csharp[Deep copy strategy switch: JSON (factory property)](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
+```csharp
+public static UserEntity DeepCopyExpressionTree(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = new ExpressionTreeDeepCopyProvider();
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
+```csharp
+public static UserEntity DeepCopyJson(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = DeepCopyProviderBase.JsonProvider;
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
 **Key points**:
 
@@ -92,7 +127,7 @@ Switch globally via `DeepCopyProviderBase.Current`. Alternatively, configure via
 
 ```mermaid
 flowchart TD
-    Start[Mapper.DeepCopy<T>(src)] --> HasGen{Type has [MapFrom]<br/>and source-generated delegate?}
+    Start[Mapper.DeepCopy&#60;T&#62;&#40;src&#41;] --> HasGen{Type has [MapFrom]<br/>and source-generated delegate?}
     HasGen -->|Yes| Gen[Source-generator deep copy ~179ns<br/>Compile-time delegate, highest priority]
     HasGen -->|No| Cls{Under Fast strategy:<br/>Three-valued type-graph classification}
     Cls -->|Acyclic| FastAcyclic[Fast zero-detection fast path ~401ns]
@@ -121,7 +156,21 @@ flowchart TD
 
 ### Misuse 2: Using `Fast` Strategy When DAG Shared-Reference Preservation Is Required
 
-[!code-csharp[DAG shared-reference preservation: switch to ExpressionTreeDeepCopyProvider](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
+```csharp
+public static UserEntity DeepCopyExpressionTree(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = new ExpressionTreeDeepCopyProvider();
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
 ### Misuse 3: Directly Assigning Source’s Reference Properties Inside `Action`
 
@@ -260,13 +309,42 @@ dotnet run --scenario 401
 
 Core example source (single-source, runnable for verification via `dotnet run --scenario`):
 
-[!code-csharp[Deep Copy of Same Type](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType)]
+```csharp
+public static UserEntity DeepCopySameType(UserEntity src)
+    => Mapper.DeepCopy(src)!;
+```
 
-[!code-csharp[Deep Copy of Same Type · DeepCopyWithAction](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyWithAction)]
+```csharp
+public static UserEntity DeepCopyWithAction(UserEntity src)
+    => Mapper.DeepCopy(src, (s, t) => t.Name = $"[COPY] {s.Name}")!;
+```
 
-[!code-csharp[Deep Copy of Same Type · DeepCopyCrossType](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopySameType_DeepCopyCrossType)]
+```csharp
+public static OrderEntity DeepCopyCrossType(OrderEntity src)
+    => Mapper.DeepCopy(src)!;
 
-[!code-csharp[Depth Limiting: MaxRecursionDepth Guard](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_MaxRecursionDepth)]
+```
+
+```csharp
+public static string? DeepCopyWithLimitedDepth(UserEntity src)
+{
+    var saved = Mapper.MaxRecursionDepth;
+    try
+    {
+        Mapper.MaxRecursionDepth = 1;
+        Mapper.DeepCopy(src);
+        return null;
+    }
+    catch (MapException ex)
+    {
+        return $"{ex.GetType().Name}: {ex.Message}";
+    }
+    finally
+    {
+        Mapper.MaxRecursionDepth = saved;
+    }
+}
+```
 
 ---
 

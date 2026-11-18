@@ -23,7 +23,17 @@ NCMapper provides two mapping execution paths, automatically selected based on w
 
 ### Usage
 
-[!code-csharp[Hot-path comparison of three mapping approaches: generated extensions, annotated pairs, and runtime expression trees](~/samples/NCMapper.Samples/06-Infrastructure/PerformanceScenarios.cs#Core_Perf_GeneratedHotPath)]
+```csharp
+public static void GeneratedHotPath(UserEntity entity, OrderConfigSource src)
+{
+    // Path 1: source-generated extension method (hottest, zero delegate)
+    _ = entity.MapToUserDto();
+    // Path 2: Mapper.Map on a [MapFrom]-annotated pair (generated cache hit)
+    _ = Mapper.Map<UserEntity, UserDto>(entity);
+    // Path 3: runtime expression tree for an unannotated pair (cost paid once on first call)
+    _ = Mapper.Map<OrderConfigSource, OrderConfigReverseDto>(src);
+}
+```
 
 **Key Points**:
 
@@ -36,7 +46,18 @@ NCMapper provides two mapping execution paths, automatically selected based on w
 
 NCMapper includes built-in mapping metrics collection for performance analysis:
 
-[!code-csharp[Metrics toggle and three counters](~/samples/NCMapper.Samples/06-Infrastructure/PerformanceScenarios.cs#Infra_Perf_MetricsObserve)]
+```csharp
+public static (long TotalCalls, long CacheHits, long Compilations) MeasureMetrics(UserEntity src)
+{
+    Mapper.ResetMetrics();
+    Mapper.MetricsEnabled = true;
+
+    for (int i = 0; i < 100; i++)
+        _ = Mapper.Map<UserEntity, UserDto>(src);
+
+    return (Mapper.TotalMapCalls, Mapper.CacheHits, Mapper.CompilationCount);
+}
+```
 
 | Metric | Meaning |
 |---|---|
@@ -77,11 +98,53 @@ Thus, “default = Fast” holds *only* for types **not annotated with `[MapFrom
 
 Strategies can also be configured via the `NCMapperOptions.DeepCopyStrategy` property or the `DeepCopyStrategy` key in `appsettings.json` (string values: `Fast`/`ExpressionTree`/`Json`; default: `Fast`). Direct assignment is equivalent. Runnable examples (with `try`/`finally` restoration):
 
-[!code-csharp[Switch to ExpressionTree strategy (with cyclic reference detection)](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyExpressionTree)]
+```csharp
+public static UserEntity DeepCopyExpressionTree(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = new ExpressionTreeDeepCopyProvider();
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
-[!code-csharp[Switch to JSON strategy (via factory property)](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyJson)]
+```csharp
+public static UserEntity DeepCopyJson(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = DeepCopyProviderBase.JsonProvider;
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
-[!code-csharp[Switch back to Fast strategy (default)](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyFast)]
+```csharp
+public static UserEntity DeepCopyFast(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = new FastDeepCopyProvider();
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
 **Key Points**:
 
@@ -146,7 +209,16 @@ Strategies can also be configured via the `NCMapperOptions.DeepCopyStrategy` pro
 | Annotated with `[MapFrom]` (source-generator path) | ~0 ns (generated at compile time) | ~17–29 ns |
 | Unannotated (runtime compilation) | ~1–5 ms (expression-tree compilation) | ~19–38 ns |
 
-[!code-csharp[Cold-start latency after ClearCache (including expression-tree compilation)](~/samples/NCMapper.Samples/06-Infrastructure/PerformanceScenarios.cs#Core_Perf_ColdStartAfterClear)]
+```csharp
+public static double MeasureColdStart(UserEntity src)
+{
+    Mapper.ClearCache();
+    var sw = Stopwatch.StartNew();
+    _ = Mapper.Map<UserEntity, UserDto>(src);
+    sw.Stop();
+    return sw.Elapsed.TotalMicroseconds;
+}
+```
 
 **Key Points**:
 
@@ -258,7 +330,21 @@ var dto = Mapper.Map<UserEntity, UserDto>(entity);  // ~17–29 ns per call; zer
 
 ### Anti-pattern 5: Avoiding Fast Deep Copy Due to Misconception About Cycle Support
 
-[!code-csharp[Full cycle reference support in FastDeepCopyProvider](~/samples/NCMapper.Samples/04-DeepCopy/DeepCopyScenarios.cs#DeepCopy_DeepCopyFast)]
+```csharp
+public static UserEntity DeepCopyFast(UserEntity src)
+{
+    var saved = DeepCopyProviderBase.Current;
+    try
+    {
+        DeepCopyProviderBase.Current = new FastDeepCopyProvider();
+        return Mapper.DeepCopy(src)!;
+    }
+    finally
+    {
+        DeepCopyProviderBase.Current = saved;
+    }
+}
+```
 
 ### Anti-pattern 6: Leaving Trace Enabled Long-Term in Production
 
@@ -319,7 +405,16 @@ dotnet run --scenario 604
 
 Core sample source (single-point, same-origin — runnable via `dotnet run --scenario` for verification):
 
-[!code-csharp[Measuring `Mapper.Map` latency](~/samples/NCMapper.Samples/06-Infrastructure/PerformanceScenarios.cs#Performance_MeasureMapPerformance)]
+```csharp
+public static double MeasureMapPerformance(UserEntity src, int iterations = 1000)
+{
+    var sw = Stopwatch.StartNew();
+    for (int i = 0; i < iterations; i++)
+        _ = Mapper.Map<UserEntity, UserDto>(src);
+    sw.Stop();
+    return sw.Elapsed.TotalMicroseconds / iterations;
+}
+```
 
 Source code resides in `samples/NCMapper.Samples/06-Infrastructure/PerformanceScenarios.cs`, covering 13 sub-scenarios: dual-engine comparison, cold-start behavior, `Compose` performance, deep copy strategy selection, Pipeline overhead, metrics collection, and more.
 

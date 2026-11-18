@@ -220,10 +220,30 @@ Same pattern: `NCMapperEFCoreGuardExtensions` marks `AsDto` chains following `Gr
 
 Runnable demonstration of Fluent DTO dual-state behavior (purely translatable projection vs. `Mask`-forced degradation) — Scenario 501:
 
-[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode)]
+```csharp
+public static List<FxWikiDto> ECoreFluentProjection(DbContext db)
+    => db.Set<FxWikiEntity>()
+        .AsDto()
+        .ToList<FxWikiDto>();
+```
 
-[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms · ECoreFluentMaskDowngrade](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_ECoreFluentMaskDowngrade)]
+```csharp
+public static List<FxMaskDto> ECoreFluentMaskDowngrade(DbContext db)
+    => db.Set<FxMaskEntity>()
+        .AsDto()
+        .ToList<FxMaskDto>();
+```
 
-[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms · FreeSqlFluentProjection](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_FreeSqlFluentProjection)]
+```csharp
+public static List<FxWikiDto> FreeSqlFluentProjection(IFreeSql fsql)
+    => fsql.Select<FxWikiEntity>()
+        .AsDto()
+        .ToList<FxWikiDto>();
+```
 
-[!code-csharp[Fluent DTO × ORM AsDto Dual-State Four Forms · FreeSqlFluentMaskDowngrade](~/samples/NCMapper.Samples/05-Orm/FxScenarios.cs#OrmProjection_FluentDualMode_FreeSqlFluentMaskDowngrade)]
+```csharp
+public static List<FxMaskDto> FreeSqlFluentMaskDowngrade(IFreeSql fsql)
+    => fsql.Select<FxMaskEntity>()
+        .AsDto()
+        .ToList<FxMaskDto>();
+```

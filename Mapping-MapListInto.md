@@ -10,13 +10,24 @@ Core API: `Mapper.MapListInto<TSource, TTarget>(sources, destination, action?)`
 
 Preallocate the array once and initialize each element. On each call, perform in-place population (types share the same origin as `UserEntity`/`UserDto` in the samples):
 
-[!code-csharp[MapListInto batch in-place mapping method](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListInto)]
+```csharp
+public static void ListMapInto(List<UserEntity> srcs, UserDto[] dtos)
+    => Mapper.MapListInto<UserEntity, UserDto>(srcs, dtos);
+```
 
 ## Reuse Loop (Preallocation + Cross-Iteration Reuse)
 
 Reuse the same array across pages or streaming batches; only mapped fields are overwritten per iteration:
 
-[!code-csharp[MapListInto reuse loop](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListIntoReuse)]
+```csharp
+public static void MapListIntoReuse(List<List<UserEntity>> pages, UserDto[] dtos)
+{
+    foreach (var page in pages)
+    {
+        Mapper.MapListInto<UserEntity, UserDto>(page, dtos);
+    }
+}
+```
 
 The caller’s preallocation strategy and per-page population scheduling is demonstrated in the `BasicMapping_MapListIntoReuse` snippet above (`dotnet run --scenario 201`).
 
@@ -106,7 +117,10 @@ dotnet run --scenario 604   # Performance comparison: 604-maplist-into (MapList 
 
 Core example source code (single-source-of-truth, runnable via `dotnet run --scenario`):
 
-[!code-csharp[MapListInto batch in-place mapping](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_MapListInto)]
+```csharp
+public static void ListMapInto(List<UserEntity> srcs, UserDto[] dtos)
+    => Mapper.MapListInto<UserEntity, UserDto>(srcs, dtos);
+```
 
 Reuse loop and preservation of excess slots (C3) appear in the performance demo for scenario 604 (`06-Infrastructure/PerformanceScenarios.cs`, `dotnet run --scenario 604`); throughput comparison is implemented in the `MeasureMapListIntoPerformance` method in that file.
 

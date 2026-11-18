@@ -22,9 +22,28 @@ NCMapper delivers ORM projection capability via three independent extension pack
 
 Three runnable examples (demo conditions configured per sample dataset):
 
-[!code-csharp[FreeSql: One-liner query + mapping](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
-[!code-csharp[EF Core: Equally concise](~/samples/NCMapper.Samples/05-Orm/EFCoreScenarios.cs#OrmProjection_SingleTableAsDto)]
-[!code-csharp[Multi-table projection + First (FreeSql two-table Compose chain)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_TwoTableFirst)]
+```csharp
+public static List<UserDto> SingleTableAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
+```csharp
+public static List<UserDto> SingleTableAsDto(DbContext db)
+    => db.Set<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
+```csharp
+public static ProductCatalogDto? TwoTableFirst(IFreeSql fsql)
+    => fsql.Select<CatalogProductEntity, CatalogEntity>()
+        .AsDto()
+        .First<ProductCatalogDto>();
+```
 
 **Projection capabilities**: direct assignment for same-type properties, implicit C# numeric conversions, automatic inference of navigation properties (via naming convention flattening, e.g., `AddressCity → src.Address.City`, or dot-path notation `"Address.City" → src.Address.City`), and recursive nested object mapping (when child types are annotated with `[MapFrom]` and source types match).
 

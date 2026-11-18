@@ -134,7 +134,10 @@ The repository is organized into three layers: core + source generator, three OR
 
 A simple entity-to-DTO mapping demonstrating four entry points: single-object mapping, list mapping, in-place batch mapping, and callbacks:
 
-[!code-csharp[Basic mapping: single object (case-insensitive name match)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
+```csharp
+public static UserDto SimpleNameMatch(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
 
 This example covers four usage patterns:  
 - `SimpleNameMatch`: simplest case — automatic matching of identically named properties  

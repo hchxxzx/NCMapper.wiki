@@ -37,6 +37,18 @@ public class UserDto
 }
 ```
 
-[!code-csharp[Generated entry extension methods in three forms (create/callback/update)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#Core_Generated_EntryExtensions)]
+```csharp
+public static void GeneratedEntryTour(UserEntity src, UserDto existing, List<UserEntity> srcs)
+{
+    // Zero-delegate direct call (JIT-inlinable, hottest path)
+    _ = src.MapToUserDto();
+    // With Action callback
+    _ = src.MapToUserDto((s, t) => t.Name = t.Name.ToUpper());
+    // List mapping
+    _ = srcs.MapToUserDtoList();
+    // Update an existing target (void, zero allocation)
+    src.MapToUserDto(existing);
+}
+```
 
 Next steps: [Quick Start](quickstart.md), [15-Minute Tutorial](tutorial-15min.md).

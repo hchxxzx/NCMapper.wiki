@@ -41,17 +41,40 @@ public class UserMapperConfig
 
 A runnable version of Step 4 — “Mapping: Shared entry point with the attribute-based pipeline; same-name properties assigned automatically” — demonstrating how `Mapper.Map` serves as the unified entry point, and how types annotated with `[MapFrom]` are handled (same underlying generated code as Fluent declarations):
 
-[!code-csharp[Automatic mapping by matching property names](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
+```csharp
+public static UserDto SimpleNameMatch(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
 
 **No manual registration is required** after declaring the configuration class: the source generator scans the body of the `Configure` method at compile time to generate mapping code, which is automatically registered into `Mapper` via a module initializer.
 
 When automatic name-based matching is insufficient, append terminal methods to the `For(...)` chain (e.g., for renaming, ignoring, masking, custom conversions, or conditional guards). The full list of terminal methods is available in [Fluent Entry Point](../how-to/fluent/basics.md). Below is a complete chained example (`Map` for renaming + nested path + `Ignore` + `Mask` for obfuscation + `AfterMapping` for post-processing):
 
-[!code-csharp[Fluent basic chain: Map/Ignore/Mask/AfterMapping in sequence](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper)]
+```csharp
+[MapperConfig]
+public class ChainOrderMapper
+{
+```
 
-[!code-csharp[Fluent basic chain: Map/Ignore/Mask/AfterMapping in sequence · Configure](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]
+```csharp
+public static void Configure(FluentMappingConfig cfg)
+{
+    cfg.For<ChainOrderEntity, ChainOrderDto>()
+       .Member(d => d.OrderId).From(s => s.Id)
+       .Member(d => d.CustomerName).From(s => s.Customer.Name)
+       .Member(d => d.InternalNote).Ignore()
+       .Member(d => d.CustomerPhone).Mask<MaskPhone>()
+       .AfterMapping(ApplyComputedFields);
+}
+```
 
-[!code-csharp[Fluent basic chain: Map/Ignore/Mask/AfterMapping in sequence · ApplyComputedFields](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_ApplyComputedFields)]
+```csharp
+    public static void ApplyComputedFields(ChainOrderEntity src, ChainOrderDto dst)
+    {
+        dst.TotalWeight = src.Items.Sum(i => i.Weight);
+    }
+}
+```
 
 Runnable verification:
 

@@ -26,10 +26,37 @@ public class UserDto
 
 Four runnable composition-call variants (demonstrating the same pattern across three sources: Order/Customer/Product):
 
-[!code-csharp[Composition Call (Three Sources)](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
-[!code-csharp[Composition with Action Callback](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
-[!code-csharp[Batch Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
-[!code-csharp[Batch Composition + Callback](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeListWithAction)]
+```csharp
+public static ReportDto MultiSourceCompose(OrderEntity order, CustomerEntity customer, ProductEntity product)
+    => Mapper.Compose<ReportDto>(order, customer, product)!;
+```
+```csharp
+public static OrderDetailDto ComposeWithAction(OrderEntity order, CustomerEntity customer)
+{
+    var dto = Mapper.Compose<OrderDetailDto>(order, customer)!;
+    dto.CustomerName = $"[VIP] {dto.CustomerName}";
+    return dto;
+}
+
+```
+```csharp
+public static List<OrderDetailDto> ComposeList(OrderEntity[] orders, CustomerEntity[] customers)
+{
+    var sourceGroups = new object[orders.Length][];
+    for (int i = 0; i < orders.Length; i++)
+        sourceGroups[i] = new object[] { orders[i], customers[i] };
+    return Mapper.ComposeList<OrderDetailDto>(sourceGroups)!;
+}
+```
+```csharp
+public static List<OrderDetailDto> ComposeListWithAction(OrderEntity[] orders, CustomerEntity[] customers)
+{
+    var sourceGroups = new object[orders.Length][];
+    for (int i = 0; i < orders.Length; i++)
+        sourceGroups[i] = new object[] { orders[i], customers[i] };
+    return Mapper.ComposeList<OrderDetailDto>(dto => { }, sourceGroups)!;
+}
+```
 
 ### 10.2 Rules
 
@@ -46,4 +73,7 @@ Additional rules:
 - A `null` source is skipped silently and does not affect the processing order of other sources.
 - **Duplicate primary sources**: If multiple sources in the array are annotated as primary sources for the same type (i.e., duplicate `[MapFrom]` declarations), `ComposeRuntime` performs two passes — the *first* occurrence creates the DTO, while subsequent duplicates trigger `Update` (overwrite-style updates) on the already-created DTO. Previously, the source generator silently ignored duplicate primary sources; this behavior has now been aligned to match the runtime semantics.
 
-[!code-csharp[Multi-source composition: Primary source may appear anywhere but is always processed first](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+```csharp
+public static OrderDetailDto BasicCompose(OrderEntity order, CustomerEntity customer)
+    => Mapper.Compose<OrderDetailDto>(order, customer)!;
+```

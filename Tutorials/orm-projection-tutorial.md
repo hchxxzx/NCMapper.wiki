@@ -53,9 +53,22 @@ Installation Notes:
 
 Append `AsDto()` to your FreeSql query chain:
 
-[!code-csharp[Single-Table AsDto Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+```csharp
+public static List<UserDto> SingleTableAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
 
-[!code-csharp[Single-Table AsDto Projection · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
+```csharp
+public static UserDto? SingleTableFirst(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Id == 1)
+        .AsDto()
+        .First<UserDto>();
+```
 
 This generates a single SQL statement:  
 `SELECT Id, Name, Age, Email FROM User WHERE Age > 20 ORDER BY Age`,  
@@ -75,9 +88,22 @@ DTO Requirements for Projection:
 
 Detail or edit pages often require just one record:
 
-[!code-csharp[Single-Record Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+```csharp
+public static List<UserDto> SingleTableAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
 
-[!code-csharp[Single-Record Projection · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
+```csharp
+public static UserDto? SingleTableFirst(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Id == 1)
+        .AsDto()
+        .First<UserDto>();
+```
 
 `First()` returns the first matching record — semantics identical to `Select<User>().First()`.
 
@@ -87,7 +113,13 @@ Detail or edit pages often require just one record:
 
 List pages require pagination. `ToPagedList` performs counting and paginated querying atomically:
 
-[!code-csharp[SQL-Level Pagination](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTablePaged)]
+```csharp
+public static PagedList<UserDto> SingleTablePaged(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .OrderBy(u => u.Id)
+        .AsDto()
+        .ToPagedList<UserDto>(1, 2);
+```
 
 Returns a `PagedList<UserDto>` containing `Items`, `PageIndex`, `PageSize`, and `TotalCount`. Pagination executes natively in SQL (`LIMIT/OFFSET`) — no full dataset is loaded into memory before slicing.
 

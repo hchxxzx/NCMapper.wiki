@@ -14,7 +14,23 @@ Core API: `fsql.Select<T1, T2>().LeftJoin(...).AsDto().ToList<TDto>()`
 
 ### Usage
 
-[!code-csharp[FreeSql Multi-Table: using NCMapper.FreeSql and Two-Table Join Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_TwoTableJoin)]
+```csharp
+public static List<ProductCatalogDto> TwoTableJoin(IFreeSql fsql)
+{
+    var dtos = fsql.Select<CatalogProductEntity, CatalogEntity>()
+        .LeftJoin((p, c) => p.CatalogId == c.Id)
+        .AsDto()
+        .ToList<ProductCatalogDto>();
+
+    OutputHelper.Dump("503-two-table-join", "Product LEFT JOIN Catalog (SQL-side JOIN + column pruning)", dtos);
+    // Assert: row count after JOIN = product count, and cross-table fields are non-empty (failure -> Error Summary -> exit code 1)
+    if (dtos.Count != 4)
+        OutputHelper.Error("503-two-table-join: JOIN projection should return 4 rows (one per product)");
+    if (dtos.Any(d => d.CatalogName.Length == 0))
+        OutputHelper.Error("503-two-table-join: cross-table field CatalogName got no value (JOIN or MapProperty declaration failed)");
+    return dtos;
+}
+```
 
 DTO definition (fields sourced from two tables):
 
@@ -75,7 +91,14 @@ fsql.Select<OrderEntity, CustomerEntity>()
 
 ### Usage
 
-[!code-csharp[FreeSql Three-Table Join AsDto Compose](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_MultiTableThreeWay)]
+```csharp
+public static List<WikiOrderFullDto> MultiTableThreeWay(IFreeSql fsql)
+    => fsql.Select<WikiOrder, WikiCustomer, WikiOrderDetail>()
+        .LeftJoin((o, c, od) => o.CustomerId == c.Id)
+        .LeftJoin((o, c, od) => o.Id == od.OrderId)
+        .AsDto()
+        .ToList<WikiOrderFullDto>();
+```
 
 DTO definition (fields sourced from three tables):
 
@@ -133,7 +156,16 @@ ISelect<T1, T2>.AsDto().ToList<TDto>()
 
 For complex SQL (subqueries, CTEs, etc.), use `WithSql` to supply custom SQL:
 
-[!code-csharp[FreeSql Multi-Table WithSql: Dual Data Source Replacement](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_TwoTableWithSql)]
+```csharp
+public static List<WikiOrderCustomerDto> TwoTableWithSql(IFreeSql fsql)
+    => fsql.Select<WikiOrder, WikiCustomer>()
+        .WithSql(
+            "SELECT * FROM WikiOrder WHERE Amount > 1000",
+            "SELECT * FROM WikiCustomer")
+        .LeftJoin((o, c) => o.CustomerId == c.Id)
+        .AsDto()
+        .ToList<WikiOrderCustomerDto>();
+```
 
 **Key points**:
 
@@ -244,11 +276,57 @@ In multi-table scenarios, **Fluent-channel** declarations for cross-table fields
 
 Runnable demo on this page (Scenario 503, FreeSql in-memory mode):
 
-[!code-csharp[Two-Table JOIN Projection: Cross-Table Field Retrieval](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_TwoTableJoin)]
+```csharp
+public static List<ProductCatalogDto> TwoTableJoin(IFreeSql fsql)
+{
+    var dtos = fsql.Select<CatalogProductEntity, CatalogEntity>()
+        .LeftJoin((p, c) => p.CatalogId == c.Id)
+        .AsDto()
+        .ToList<ProductCatalogDto>();
 
-[!code-csharp[One-to-Many Navigation Collection Projection: IncludeMany](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+    OutputHelper.Dump("503-two-table-join", "Product LEFT JOIN Catalog (SQL-side JOIN + column pruning)", dtos);
+    // Assert: row count after JOIN = product count, and cross-table fields are non-empty (failure -> Error Summary -> exit code 1)
+    if (dtos.Count != 4)
+        OutputHelper.Error("503-two-table-join: JOIN projection should return 4 rows (one per product)");
+    if (dtos.Any(d => d.CatalogName.Length == 0))
+        OutputHelper.Error("503-two-table-join: cross-table field CatalogName got no value (JOIN or MapProperty declaration failed)");
+    return dtos;
+}
+```
 
-[!code-csharp[Fluent DTO Projection (Registry-Based)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_FluentProjection)]
+```csharp
+public static List<CatalogDto> IncludeManyNavigation(IFreeSql fsql)
+{
+    var catalogs = fsql.Select<CatalogEntity>()
+        .IncludeMany(c => c.Products)
+        .AsDto()
+        .ToList<CatalogDto>();
+
+    OutputHelper.Dump("503-include-many-navigation", "Catalog + IncludeMany(Products) (one-to-many navigation collection projection)", catalogs);
+    // Assert: nested collections non-empty with correct content (Electronics catalog 3 items, Books catalog 1 item)
+    var electronics = catalogs.FirstOrDefault(c => c.Name == "电子产品");
+    if (electronics == null || electronics.Products.Count != 3)
+        OutputHelper.Error("503-include-many-navigation: Electronics catalog should have 3 products after navigation collection projection");
+    if (catalogs.Any(c => c.Products.Any(p => p.Title.Length == 0)))
+        OutputHelper.Error("503-include-many-navigation: nested element mapping has an empty title (CatalogProductEntity → CatalogProductDto failed)");
+    return catalogs;
+}
+```
+
+```csharp
+public static List<CatalogFluentDto> FluentProjection(IFreeSql fsql)
+{
+    var dtos = fsql.Select<CatalogEntity>()
+        .AsDto()
+        .ToList<CatalogFluentDto>();
+
+    OutputHelper.Dump("503-fluent-projection", "Fluent DTO ([MapperConfig] declaration) AsDto projection", dtos);
+    // Assert: the Fluent DTO projection output is isomorphic with the attribute-channel one
+    if (dtos.Count != 2 || dtos.Any(d => d.Name.Length == 0))
+        OutputHelper.Error("503-fluent-projection: Fluent DTO projection should return 2 catalogs with non-empty names");
+    return dtos;
+}
+```
 
 > Projection consumption contract (snapshot-first): Cross-table declarations (attribute `[MapProperty(FromSource)]` / Fluent `FromSource`) are carried by runtime snapshot `ComposeMappings` details. In single-table `AsDto`, cross-table field projection is inferred from primary-source navigation properties. Unregistered cases fall back to attribute resolution, preserving existing behavior.
 

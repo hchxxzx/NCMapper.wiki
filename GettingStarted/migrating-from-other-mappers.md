@@ -47,7 +47,10 @@ Key asymmetries between the two NCMapper channels (most common pitfalls during m
 
 Runnable example — basic name-matching mapping (live demonstration of the “Property Mapping” row above, NCMapper attribute channel; verify by running `dotnet run --scenario 201`):
 
-[!code-csharp[Basic name-matching mapping: UserEntity → UserDto (attribute channel)](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_SimpleNameMatch)]
+```csharp
+public static UserDto SimpleNameMatch(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
 
 ## Behavioral Differences
 

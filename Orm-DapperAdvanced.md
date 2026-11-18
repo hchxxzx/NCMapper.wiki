@@ -19,7 +19,11 @@ Core APIs:
 
 Maps query results to a dictionary, where the key is selected from an entity property:
 
-[!code-csharp[Dapper Integration: using NCMapper.Dapper and query patterns](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Query)]
+```csharp
+public static List<UserDto> Query(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .Query<UserDto>("SELECT * FROM Users WHERE Age > @Age", new { Age = 20 })
+```
 
 **Key points**:
 
@@ -40,7 +44,15 @@ Because Dapper first maps the result set to the entity (via `TypeMap`), then map
 
 Callback-based batch processing for large datasets, with each batch containing `size` items:
 
-[!code-csharp[Dapper Chunked Reading: `ToChunkDto` (callback per batch of `size` items)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDto)]
+```csharp
+public static List<UserDto> ToChunkDto(SqliteConnection connection)
+{
+    var all = new List<UserDto>();
+    connection.AsDto<UserEntity>()
+        .ToChunkDto<UserDto>("SELECT * FROM Users", null, 2, chunk => all.AddRange(chunk));
+    return all;
+}
+```
 
 **Key points**:
 
@@ -50,7 +62,19 @@ Callback-based batch processing for large datasets, with each batch containing `
 
 ### Asynchronous Chunked Reading
 
-[!code-csharp[Dapper Asynchronous Chunked Reading: `ToChunkDtoAsync`](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDtoAsync)]
+```csharp
+public static async Task<List<UserDto>> ToChunkDtoAsync(SqliteConnection connection)
+{
+    var all = new List<UserDto>();
+    await connection.AsDto<UserEntity>()
+        .ToChunkDtoAsync<UserDto>("SELECT * FROM Users", null, 2, async chunk =>
+        {
+            all.AddRange(chunk);   // batch accumulate, size rows per batch
+            await Task.CompletedTask;
+        });
+    return all;
+}
+```
 
 ---
 
@@ -60,7 +84,14 @@ Callback-based batch processing for large datasets, with each batch containing `
 
 Executes multiple SQL statements in one round-trip and returns multiple result sets (implemented as generic `ValueTuple` overloads — *no* `GridReader`-style API):
 
-[!code-csharp[Dapper `QueryMultiple`: Deconstructing Two Result Sets](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple)]
+```csharp
+public static (List<UserDto> First, List<UserDto> Second) QueryMultiple(SqliteConnection connection)
+{
+    var result = connection.AsDto<UserEntity>()
+        .QueryMultiple<UserDto, UserDto>("SELECT * FROM Users WHERE Age > 20; SELECT * FROM Users WHERE Age <= 25");
+    return (result.Items1, result.Items2);
+}
+```
 
 **Key points**:
 
@@ -70,7 +101,12 @@ Executes multiple SQL statements in one round-trip and returns multiple result s
 
 ### Example: Multi-Result Set Scenario
 
-[!code-csharp[Dapper `QueryMultiple`: Three-Result-Set Overload with Three Generic Types](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryMultiple3)]
+```csharp
+public static (List<UserDto> Set1, List<UserDto> Set2, List<CategoryDto> Set3) QueryMultiple3(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .QueryMultiple<UserDto, UserDto, CategoryDto>(
+            "SELECT * FROM Users WHERE Age > 20; SELECT * FROM Users WHERE Age <= 25; SELECT * FROM Categories");
+```
 
 > Note: Each result set is mapped directly into its corresponding DTO list (*not* row-by-row via `GridReader`). For scalar aggregate results (e.g., counts), use separate dedicated queries.
 
@@ -80,7 +116,18 @@ Executes multiple SQL statements in one round-trip and returns multiple result s
 
 For result sets in the tens of millions, use `QueryUnbufferedAsync` to enumerate elements lazily as `IAsyncEnumerable<TDto>`, avoiding full in-memory materialization:
 
-[!code-csharp[Dapper `QueryUnbufferedAsync`: Streaming Enumeration](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_QueryUnbufferedAsync)]
+```csharp
+public static async Task<List<UserDto>> QueryUnbufferedAsync(SqliteConnection connection)
+{
+    var results = new List<UserDto>();
+    await foreach (var dto in connection.AsDto<UserEntity>()
+        .QueryUnbufferedAsync<UserDto>("SELECT * FROM Users"))
+    {
+        results.Add(dto);
+    }
+    return results;
+}
+```
 
 **Implementation details**:
 
@@ -129,7 +176,12 @@ public class CategoryDto
 }
 ```
 
-[!code-csharp[Dapper Hierarchical Projection: `ToTreeList` (build tree from flat query)](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
+```csharp
+public static List<CategoryDto> ToTreeList(SqliteConnection connection)
+    => connection.AsDto<CategoryEntity>()
+        .ToTreeList<CategoryDto>("SELECT * FROM Categories", null);
+
+```
 
 **Key points**:
 
@@ -285,15 +337,41 @@ The support for Fluent DTOs across all endpoints covered in this article (`ToTre
 
 Runnable demo for this page (Scenario 502, in-memory SQLite database):
 
-[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced)]
+```csharp
+// Advanced terminal group: paging / dictionary / lookup / chunked read / tree query
+public static PagedList<UserDto> ToPagedList(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .ToPagedList<UserDto>("SELECT * FROM Users", null, 1, 2);
+```
 
-[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToDictionary](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToDictionary)]
+```csharp
+public static Dictionary<int, UserDto> ToDictionary(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .ToDictionary<int, UserDto>("SELECT * FROM Users", null, e => e.Id);
+```
 
-[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToLookup](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToLookup)]
+```csharp
+public static ILookup<int, UserDto> ToLookup(SqliteConnection connection)
+    => connection.AsDto<UserEntity>()
+        .ToLookup<int, UserDto>("SELECT * FROM Users", null, e => e.Age / 10);
+```
 
-[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToChunkDto](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToChunkDto)]
+```csharp
+public static List<UserDto> ToChunkDto(SqliteConnection connection)
+{
+    var all = new List<UserDto>();
+    connection.AsDto<UserEntity>()
+        .ToChunkDto<UserDto>("SELECT * FROM Users", null, 2, chunk => all.AddRange(chunk));
+    return all;
+}
+```
 
-[!code-csharp[Advanced Endpoints: Pagination / Dictionary / Grouping / Chunking / Tree Queries · ToTreeList](~/samples/NCMapper.Samples/05-Orm/DapperScenarios.cs#Dapper_Advanced_ToTreeList)]
+```csharp
+public static List<CategoryDto> ToTreeList(SqliteConnection connection)
+    => connection.AsDto<CategoryEntity>()
+        .ToTreeList<CategoryDto>("SELECT * FROM Categories", null);
+
+```
 
 
 ## Companion Example

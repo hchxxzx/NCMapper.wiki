@@ -19,45 +19,156 @@ dotnet publish -c Release -r win-x64 --self-contained   # NativeAOT publish
 
 Core sample source (single-source-of-truth; runs and validates via `dotnet run`):
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose)](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation)]
+```csharp
+internal static class Program
+{
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · Program_Main](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_Program_Main)]
+```csharp
+    static void Main()
+    {
+        Console.WriteLine("=== NCMapper AOT Sample ===");
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · Program_Assert](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_Program_Assert)]
+        // 1. Map (source-generator path)
+        var entity = new UserEntity { Id = 1, Name = "AOT User", Email = "user@example.com" };
+        // DTO carries [MapFrom], so runtime takes the source-generated path (AOT-safe); the IL warning is only the conservative signal from Mapper.Map's public UC annotations, known safe
+#pragma warning disable IL2026, IL3050
+        var dto = Mapper.Map<UserEntity, UserDto>(entity)!;
+#pragma warning restore IL2026, IL3050
+        Assert(dto.Id == 1 && dto.Name == "AOT User" && dto.Email == "user@example.com", "Map");
+        Console.WriteLine("[OK] Map");
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserEntity](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserEntity)]
+        // 2. MapList (source-generator path)
+        var list = new List<UserEntity>
+        {
+            new() { Id = 1, Name = "A", Email = "a@x.com" },
+            new() { Id = 2, Name = "B", Email = "b@x.com" },
+        };
+        // DTO carries [MapFrom], so runtime takes the source-generated path (AOT-safe); the IL warning is only the conservative signal from Mapper.MapList's public UC annotations, known safe
+#pragma warning disable IL2026, IL3050
+        var dtos = Mapper.MapList<UserEntity, UserDto>(list)!;
+#pragma warning restore IL2026, IL3050
+        Assert(dtos.Count == 2 && dtos[1].Name == "B", "MapList");
+        Console.WriteLine("[OK] MapList");
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserEntity_Id](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserEntity_Id)]
+        // 3. DeepCopy (source-generator path)
+        // DTO carries [MapFrom], so runtime takes the source-generated path (AOT-safe); the IL warning is only the conservative signal from Mapper.DeepCopy's public UC annotations, known safe
+#pragma warning disable IL2026, IL3050
+        var copy = Mapper.DeepCopy(entity)!;
+#pragma warning restore IL2026, IL3050
+        copy.Name = "Modified";
+        Assert(entity.Name == "AOT User", "DeepCopy 隔离");
+        Console.WriteLine("[OK] DeepCopy");
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserEntity_Name](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserEntity_Name)]
+        // 4. Validate (source-generator compile-time validation results, zero reflection)
+        var results = Mapper.Validate();
+        Assert(results.Count > 0, "Validate 非空");
+        Console.WriteLine($"[OK] Validate（{results.Count} 条，源生成路径）");
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserEntity_Email](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserEntity_Email)]
+        // 5. Compose (source-generated path -- RegisterGeneratedCompose)
+        var order = new OrderEntity { OrderId = 100, Amount = 9.9m };
+        var customer = new CustomerEntity { Name = "ZhangSan" };
+        // DTO carries [MapFrom], so runtime takes the source-generated path (AOT-safe); the IL warning is only the conservative signal from Mapper.Compose's public UC annotations, known safe
+#pragma warning disable IL2026, IL3050
+        var detail = Mapper.Compose<OrderDetailDto>(order, customer)!;
+#pragma warning restore IL2026, IL3050
+        Assert(detail.OrderId == 100 && detail.Amount == 9.9m && detail.CustomerName == "ZhangSan", "Compose");
+        Console.WriteLine("[OK] Compose");
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserDto](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserDto)]
+        Console.WriteLine("=== 全部 AOT 示例验证通过 ===");
+    }
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserDto_Id](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserDto_Id)]
+```csharp
+    static void Assert(bool condition, string name)
+    {
+        if (!condition)
+            throw new InvalidOperationException($"验证失败: {name}");
+    }
+}
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserDto_Name](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserDto_Name)]
+```csharp
+public class UserEntity
+{
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · UserDto_Email](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_UserDto_Email)]
+```csharp
+public int Id { get; set; }
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · OrderEntity](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_OrderEntity)]
+```csharp
+public string Name { get; set; } = "";
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · OrderEntity_OrderId](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_OrderEntity_OrderId)]
+```csharp
+    public string Email { get; set; } = "";
+}
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · OrderEntity_Amount](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_OrderEntity_Amount)]
+```csharp
+[MapFrom(typeof(UserEntity))]
+public class UserDto
+{
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · CustomerEntity](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_CustomerEntity)]
+```csharp
+public int Id { get; set; }
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · CustomerEntity_Name](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_CustomerEntity_Name)]
+```csharp
+public string Name { get; set; } = "";
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · OrderDetailDto](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_OrderDetailDto)]
+```csharp
+    public string Email { get; set; } = "";
+}
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · OrderDetailDto_OrderId](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_OrderDetailDto_OrderId)]
+```csharp
+public class OrderEntity
+{
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · OrderDetailDto_Amount](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_OrderDetailDto_Amount)]
+```csharp
+public int OrderId { get; set; }
+```
 
-[!code-csharp[AOT Entry Validation (Map/MapList/DeepCopy/Validate/Compose) · OrderDetailDto_CustomerName](~/samples/NCMapper.AotSample/Program.cs#AotSample_EntryValidation_OrderDetailDto_CustomerName)]
+```csharp
+    public decimal Amount { get; set; }
+}
+```
+
+```csharp
+public class CustomerEntity
+{
+```
+
+```csharp
+    public string Name { get; set; } = "";
+}
+```
+
+```csharp
+[MapFrom(typeof(OrderEntity))]
+public class OrderDetailDto
+{
+```
+
+```csharp
+[MapProperty(typeof(OrderEntity), nameof(OrderEntity.OrderId))]
+public int OrderId { get; set; }
+```
+
+```csharp
+[MapProperty(typeof(OrderEntity), nameof(OrderEntity.Amount))]
+public decimal Amount { get; set; }
+```
+
+```csharp
+[MapProperty(typeof(CustomerEntity), nameof(CustomerEntity.Name))]
+public string CustomerName { get; set; } = "";
+```
 
 Publication requires meeting NativeAOT prerequisites (e.g., Windows SDK + MSVC or Linux + clang). See the official .NET NativeAOT documentation for details.
 

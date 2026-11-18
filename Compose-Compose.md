@@ -38,7 +38,10 @@ public class OrderDetailDto
 }
 ```
 
-[!code-csharp[Two-source compose invocation](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+```csharp
+public static OrderDetailDto BasicCompose(OrderEntity order, CustomerEntity customer)
+    => Mapper.Compose<OrderDetailDto>(order, customer)!;
+```
 
 **Key Points**:
 
@@ -104,7 +107,10 @@ public class ReportDto
 }
 ```
 
-[!code-csharp[Three-source compose invocation](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+```csharp
+public static ReportDto MultiSourceCompose(OrderEntity order, CustomerEntity customer, ProductEntity product)
+    => Mapper.Compose<ReportDto>(order, customer, product)!;
+```
 
 **Key Points**:
 
@@ -120,7 +126,10 @@ public class ReportDto
 
 Modify the target immediately after composition — no second conversion needed.
 
-[!code-csharp[Basic two-source composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+```csharp
+public static OrderDetailDto BasicCompose(OrderEntity order, CustomerEntity customer)
+    => Mapper.Compose<OrderDetailDto>(order, customer)!;
+```
 
 **Key Points**:
 
@@ -140,7 +149,15 @@ Modify the target immediately after composition — no second conversion needed.
 
 Batch composition of multiple groups of source objects:
 
-[!code-csharp[Batch multi-source composition with ComposeList](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeList)]
+```csharp
+public static List<OrderDetailDto> ComposeList(OrderEntity[] orders, CustomerEntity[] customers)
+{
+    var sourceGroups = new object[orders.Length][];
+    for (int i = 0; i < orders.Length; i++)
+        sourceGroups[i] = new object[] { orders[i], customers[i] };
+    return Mapper.ComposeList<OrderDetailDto>(sourceGroups)!;
+}
+```
 
 **Key Points**:
 
@@ -155,7 +172,18 @@ Batch composition of multiple groups of source objects:
 
 At the end of execution, `Compose` triggers registered `PostMap` callbacks (if type-pair matches):
 
-[!code-csharp[PostMap triggered at Compose end after registration](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_ComposeWithPostMap)]
+```csharp
+public static OrderDetailDto ComposeWithPostMap(OrderEntity order, CustomerEntity customer)
+{
+    // Register a PostMap scoped to the OrderEntity -> OrderDetailDto pair
+    Mapper.Pipeline.AddPostMap<OrderEntity, OrderDetailDto>((src, tgt) =>
+        tgt.OrderNumber = $"{tgt.OrderNumber} [verified]");
+    // Compose fires the registered PostMap at the end of the composition
+    var dto = Mapper.Compose<OrderDetailDto>(order, customer)!;
+    Mapper.Pipeline.Clear();
+    return dto;
+}
+```
 
 **Key Points**:
 
@@ -181,7 +209,10 @@ public class OrderDetailDto
 }
 ```
 
-[!code-csharp[Compose reverse mapping writes only primary source](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_L83)]
+```csharp
+public static OrderEntity ComposeReverseDirect(OrderDetailDto dto)
+    => dto.MapToOrderEntity()!;
+```
 
 **Semantic Boundaries**:
 
@@ -336,11 +367,25 @@ dotnet run --scenario 301
 
 Core example source (single-point same-source; runnable via `dotnet run --scenario`):
 
-[!code-csharp[Basic Composition](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose)]
+```csharp
+public static OrderDetailDto BasicCompose(OrderEntity order, CustomerEntity customer)
+    => Mapper.Compose<OrderDetailDto>(order, customer)!;
+```
 
-[!code-csharp[Basic Composition · MultiSourceCompose](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_MultiSourceCompose)]
+```csharp
+public static ReportDto MultiSourceCompose(OrderEntity order, CustomerEntity customer, ProductEntity product)
+    => Mapper.Compose<ReportDto>(order, customer, product)!;
+```
 
-[!code-csharp[Basic Composition · ComposeWithAction](~/samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs#Compose_BasicCompose_ComposeWithAction)]
+```csharp
+public static OrderDetailDto ComposeWithAction(OrderEntity order, CustomerEntity customer)
+{
+    var dto = Mapper.Compose<OrderDetailDto>(order, customer)!;
+    dto.CustomerName = $"[VIP] {dto.CustomerName}";
+    return dto;
+}
+
+```
 
 Full source lives in `samples/NCMapper.Samples/03-Compose/ComposeScenarios.cs`, covering four sub-scenarios: dual-source composition, triple-source composition, composition with callback, and list composition.
 

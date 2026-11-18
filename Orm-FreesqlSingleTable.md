@@ -12,7 +12,14 @@ Core API: `fsql.Select<T>().Where(...).AsDto().ToList<TDto>()`
 
 ### Usage
 
-[!code-csharp[FreeSql Single-Table Projection (using and basic AsDto)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+```csharp
+public static List<UserDto> SingleTableAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
 
 Generated SQL (selects only DTO-required columns):
 
@@ -51,11 +58,27 @@ The following terminal methods can be chained after `AsDto()`:
 
 ### Pagination Example
 
-[!code-csharp[FreeSql Pagination with ToPagedList (Database-Level Pagination)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTablePaged)]
+```csharp
+public static PagedList<UserDto> SingleTablePaged(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .OrderBy(u => u.Id)
+        .AsDto()
+        .ToPagedList<UserDto>(1, 2);
+```
 
 ### Batch Reading Example
 
-[!code-csharp[FreeSql Single-Table Batch Reading with ToChunkDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
+```csharp
+public static List<UserDto> ToChunkDto(IFreeSql fsql)
+{
+    var all = new List<UserDto>();
+    fsql.Select<UserEntity>()
+        .OrderBy(u => u.Id)
+        .AsDto()
+        .ToChunkDto<UserDto>(2, chunk => all.AddRange(chunk));
+    return all;
+}
+```
 
 ---
 
@@ -145,7 +168,12 @@ public class OrderDto
 }
 ```
 
-[!code-csharp[FreeSql AsDto Auto-Include Navigation](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_IncludeNavigation)]
+```csharp
+public static List<WikiCategoryDto> IncludeNavigation(IFreeSql fsql)
+    => fsql.Select<WikiCategory>()
+        .AsDto()
+        .ToList<WikiCategoryDto>();
+```
 
 ### `MapNoAutoInclude`: Disable Automatic Include
 
@@ -160,7 +188,13 @@ public class OrderDto
 }
 ```
 
-[!code-csharp[FreeSql Manual Include for Collection Navigation](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_NoAutoIncludeGroup)]
+```csharp
+public static List<WikiGroupFlatNoIncludeDto> NoAutoIncludeGroup(IFreeSql fsql)
+    => fsql.Select<WikiGroup>()
+        .Include(g => g.Members)   // manual include after auto-include excluded
+        .AsDto()
+        .ToList<WikiGroupFlatNoIncludeDto>();
+```
 
 **Key points**:
 
@@ -224,7 +258,13 @@ var dtos = fsql.Select<UserEntity>()
 
 For complex SQL (multi-table `JOIN`, subqueries, CTEs, etc.), use `WithSql` to supply custom SQL:
 
-[!code-csharp[FreeSql WithSql Custom SQL Data Source](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WithSqlAsDto)]
+```csharp
+public static List<UserDto> WithSqlAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .WithSql("SELECT * FROM UserEntity WHERE Age > 0")
+        .AsDto()
+        .ToList<UserDto>();
+```
 
 **Key points**:
 
@@ -251,15 +291,44 @@ All FreeSql query operators are supported before `AsDto`. Below are commonly use
 
 **`WhereIf` Conditional Query**:
 
-[!code-csharp[FreeSql `WhereIf` Dynamic Condition Assembly](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WhereIfFilter)]
+```csharp
+public static List<UserDto> WhereIfFilter(IFreeSql fsql, int? minAge)
+    => fsql.Select<UserEntity>()
+        .WhereIf(minAge.HasValue, u => u.Age >= minAge!.Value)
+        .AsDto()
+        .ToList<UserDto>();
+```
 
 **`EXISTS` Subquery (Subquery Filtering)**:
 
-[!code-csharp[FreeSql `EXISTS` Subquery Filtering](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_AnySubquery)]
+```csharp
+public static List<WikiCategoryDto> AnySubquery(IFreeSql fsql)
+    => fsql.Select<WikiCategory>()
+        .Where(cat => fsql.Select<WikiCategory>().Any(sub => sub.ParentId == cat.Id))
+        .AsDto()
+        .ToList<WikiCategoryDto>();
+```
 
 **`IncludeMany` Collection Navigation**:
 
-[!code-csharp[`IncludeMany` Collection Loading Followed by `AsDto` Projection](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+```csharp
+public static List<CatalogDto> IncludeManyNavigation(IFreeSql fsql)
+{
+    var catalogs = fsql.Select<CatalogEntity>()
+        .IncludeMany(c => c.Products)
+        .AsDto()
+        .ToList<CatalogDto>();
+
+    OutputHelper.Dump("503-include-many-navigation", "Catalog + IncludeMany(Products) (one-to-many navigation collection projection)", catalogs);
+    // Assert: nested collections non-empty with correct content (Electronics catalog 3 items, Books catalog 1 item)
+    var electronics = catalogs.FirstOrDefault(c => c.Name == "电子产品");
+    if (electronics == null || electronics.Products.Count != 3)
+        OutputHelper.Error("503-include-many-navigation: Electronics catalog should have 3 products after navigation collection projection");
+    if (catalogs.Any(c => c.Products.Any(p => p.Title.Length == 0)))
+        OutputHelper.Error("503-include-many-navigation: nested element mapping has an empty title (CatalogProductEntity → CatalogProductDto failed)");
+    return catalogs;
+}
+```
 
 **Key points**:
 
@@ -384,9 +453,22 @@ dotnet run --scenario 501
 
 Core sample source code (single-point, same-source; verifiable via `dotnet run --scenario`):
 
-[!code-csharp[Single-table AsDto](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
+```csharp
+public static List<UserDto> SingleTableAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
 
-[!code-csharp[Single-table AsDto · SingleTableFirst](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
+```csharp
+public static UserDto? SingleTableFirst(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Id == 1)
+        .AsDto()
+        .First<UserDto>();
+```
 
 Full source resides in `samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs`, covering sub-scenarios including single-table `AsDto`, pagination, `ToChunkDto`, and `WithSql`.
 

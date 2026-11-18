@@ -19,13 +19,27 @@
 
 Runnable example (`dotnet run --scenario 102` for live validation):
 
-[!code-csharp[Four-form Convert chain declaration (T0/T1/T2/T3)](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Convert)]
+```csharp
+// Pair A1: four Convert forms (T0 constant / T1 field value / T2 whole source / T3 composite) -- forward demo
+cfg.For<CvConvEntity, CvConvDto>()
+   .Member(d => d.FullSummary).Convert(CvConverters.BuildSummary)                      // T2 whole source (method group used directly)
+   .Member(d => d.BatchNo).Convert(CvConverters.BatchNo)                               // T0 constant (method group used directly)
+   .Member(d => d.AgeBand).Convert<int>(CvConverters.ToBand)                   // T1 field value (explicit type arg -- inference guidance)
+   .Member(d => d.ModifiedText).Convert<DateTime>(CvConverters.FormatModified); // T3 composite (explicit type arg)
+```
 
 **Method group inference guidance (important)**: C# type inference **does not infer generic type arguments from method groups for delegate input positions**. For T1 (field value) and T3 (composition) overloads, `TSrcProp` appears in the delegate’s parameter position (no inference site), so direct use of method groups requires explicit generic type arguments: `.Convert<TSrcProp>(M)`. Otherwise, the compiler emits `CS1503`. Three valid approaches:
 
 Three valid usage examples (T1 with explicit type argument shown in the Four-form Convert example; delegate conversion shown in the ConvertBack disambiguation example):
 
-[!code-csharp[Method group inference: explicit type arguments and delegate conversion](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Convert)]
+```csharp
+// Pair A1: four Convert forms (T0 constant / T1 field value / T2 whole source / T3 composite) -- forward demo
+cfg.For<CvConvEntity, CvConvDto>()
+   .Member(d => d.FullSummary).Convert(CvConverters.BuildSummary)                      // T2 whole source (method group used directly)
+   .Member(d => d.BatchNo).Convert(CvConverters.BatchNo)                               // T0 constant (method group used directly)
+   .Member(d => d.AgeBand).Convert<int>(CvConverters.ToBand)                   // T1 field value (explicit type arg -- inference guidance)
+   .Member(d => d.ModifiedText).Convert<DateTime>(CvConverters.FormatModified); // T3 composite (explicit type arg)
+```
 
 Method groups for T0 (no parameters) and T2 (full source, where `TSource` is class-level fixed) overloads can be used directly. If a method group itself has multiple overloads (e.g., both `M(string)` and `M(Foo)` exist), `CS0121` may occur; disambiguation uses the same techniques (explicit delegate conversion).
 
@@ -46,7 +60,15 @@ Method groups for T0 (no parameters) and T2 (full source, where `TSource` is cla
 
 Runnable example (`dotnet run --scenario 102` for live validation; includes all four forms plus pairing on the same anchor within one chain):
 
-[!code-csharp[Four-form ConvertBack and same-anchor paired chain declaration](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_ConvertBack)]
+```csharp
+// Pair A2: four ConvertBack forms + same-anchor pairing (reverse demo; write-back point resolves by the entity-side same name)
+cfg.For<CvPairEntity, CvPairDto>()
+   .Member(d => d.AuditTag).ConvertBack<string>(CvConverters.AuditTagConst)                    // CB T0 constant
+   .Member(d => d.CreatedText).ConvertBack((Func<string, DateTime>)CvConverters.ParseCreated)          // CB T1 single value (no inference at input position -- explicit delegate)
+   .Member(d => d.ChangeNote).ConvertBack(CvConverters.BuildChangeNote)                // CB T2 whole DTO (TTarget fixed at class level -- used directly)
+   .Member(d => d.CompositeKey).ConvertBack((Func<CvPairDto, string, string>)CvConverters.BuildCompositeKey) // CB T3 composite (explicit delegate)
+   .Member(d => d.CreatedText).Convert<DateTime>(CvConverters.FormatCreated);  // paired forward direction (coexists with CB T1 on the same anchor)
+```
 
 **Visibility contract**: Converters must be either **statically resolvable method groups** or **capturing-free inline lambdas** (transcribed into generated code, sharing the transcription engine with `MapWhen` inline forms); `private`/`protected` members trigger `NCMAP_F19`; **closures** (capturing outer state), local functions, or instance-bound methods trigger `NCMAP_F20` (a residual restriction from transcription prohibition); signatures mismatching any of the four forms trigger `NCMAP_F21`; anchors that are get-only or lack a public/init setter trigger `NCMAP_F22` (Warning — the declaration will be ignored during materialization; prefer public/init setters or the entity-side `[ConvertBack]` attribute); declaring both `Ignore` and `ConvertBack` on the same field segment triggers `NCMAP_F17` (Error). Note: `F20` is the existing diagnostic code for `ConvertBack` (narrowed to closures only); `MapWhen` inline transcription prohibitions use `F41`/`F42` (a separate family) — do not mix them.
 
@@ -54,7 +76,15 @@ Runnable example (`dotnet run --scenario 102` for live validation; includes all 
 
 Disambiguation example (explicit delegate conversion for T1/T3 input positions; runnable via `dotnet run --scenario 102`):
 
-[!code-csharp[ConvertBack converter disambiguation via explicit delegate conversion](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_ConvertBack)]
+```csharp
+// Pair A2: four ConvertBack forms + same-anchor pairing (reverse demo; write-back point resolves by the entity-side same name)
+cfg.For<CvPairEntity, CvPairDto>()
+   .Member(d => d.AuditTag).ConvertBack<string>(CvConverters.AuditTagConst)                    // CB T0 constant
+   .Member(d => d.CreatedText).ConvertBack((Func<string, DateTime>)CvConverters.ParseCreated)          // CB T1 single value (no inference at input position -- explicit delegate)
+   .Member(d => d.ChangeNote).ConvertBack(CvConverters.BuildChangeNote)                // CB T2 whole DTO (TTarget fixed at class level -- used directly)
+   .Member(d => d.CompositeKey).ConvertBack((Func<CvPairDto, string, string>)CvConverters.BuildCompositeKey) // CB T3 composite (explicit delegate)
+   .Member(d => d.CreatedText).Convert<DateTime>(CvConverters.FormatCreated);  // paired forward direction (coexists with CB T1 on the same anchor)
+```
 
 **Nullable semantics**: When the anchored property is `Nullable<T>`, the converter parameter should also be `Nullable<T>` to receive `null` directly (handling `null` is left to the converter). Guard variants using non-nullable `T` (e.g., `HasValue` ternary short-circuit) are structurally unreachable via method-group APIs (delegates lack value-type contravariance); Fluent pipelines recommend that converters accept `Nullable<T>` directly and handle nullability explicitly.
 
@@ -66,7 +96,15 @@ The configuration-terminal `FromJson()` (attached to a Member field segment) is 
 
 Runnable example (`dotnet run --scenario 102` for live validation):
 
-[!code-csharp[FromJson: JSON string expansion declaration](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_FromJson)]
+```csharp
+// Pair C: directional ignore (T-side anchor) + FromJson + ConvertBack reverse
+cfg.For<CvSideEntity, CvSideDto>()
+   .Member(d => d.SecretCode).Ignore()                                 // both directions: no forward mapping, reverse write-back skipped (matching pair: T-side equivalent)
+   .Member(d => d.LegacyNote).Ignore(Direction.ToDto)                // ignore forward direction only
+   .Member(d => d.Payload).FromJson()                                  // source-side same-name string -> complex type
+   .Member(d => d.CreatedAt).ConvertBack((Func<string, DateTime>)CvConverters.ParseCreatedAt); // reverse parsing (T-side anchor -- string -> DateTime)
+// SyncStamp reverse write-back migrated to the action overload (call-site level explicit -- see FluentConvertScenarios.ConvertBackProbe).
+```
 
 ## Related pages
 

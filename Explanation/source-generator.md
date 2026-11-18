@@ -69,7 +69,19 @@ For each `XxxDto` annotated with `[MapFrom(typeof(XxxEntity))]`, the following e
 
 #### Usage Example
 
-[!code-csharp[Four entry forms for source generators: direct call / with Action / list / update existing](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#Core_Generated_EntryExtensions)]
+```csharp
+public static void GeneratedEntryTour(UserEntity src, UserDto existing, List<UserEntity> srcs)
+{
+    // Zero-delegate direct call (JIT-inlinable, hottest path)
+    _ = src.MapToUserDto();
+    // With Action callback
+    _ = src.MapToUserDto((s, t) => t.Name = t.Name.ToUpper());
+    // List mapping
+    _ = srcs.MapToUserDtoList();
+    // Update an existing target (void, zero allocation)
+    src.MapToUserDto(existing);
+}
+```
 
 #### Difference from `Mapper.Map`
 

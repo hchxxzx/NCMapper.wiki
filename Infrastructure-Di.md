@@ -12,7 +12,15 @@ Core APIs: `services.AddNCMapper()` / `services.AddNCMapper(opts => { ... })` / 
 
 ### Usage
 
-[!code-csharp[Full DI registration in a generic host](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
+```csharp
+public static IMapper ResolveMapper()
+{
+    var services = new ServiceCollection();
+    services.AddNCMapper();
+    var provider = services.BuildServiceProvider();
+    return provider.GetRequiredService<IMapper>();
+}
+```
 
 **Key points**:
 
@@ -44,7 +52,15 @@ public interface IMapper
 
 ### Usage
 
-[!code-csharp[Register custom configuration using AddNCMapper(options callback) — runnable wrapper](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapperWithOptions)]
+```csharp
+public static IMapper ResolveMapperWithOptions(Action<NCMapperOptions> configure)
+{
+    var services = new ServiceCollection();
+    services.AddNCMapper(configure);
+    var provider = services.BuildServiceProvider();
+    return provider.GetRequiredService<IMapper>();
+}
+```
 
 ### Configuration Options
 
@@ -322,7 +338,15 @@ dotnet run --scenario 603
 
 Core sample source code (single-point, same-origin; runnable and verifiable via `dotnet run --scenario`):
 
-[!code-csharp[DI Resolution](~/samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs#DI_ResolveMapper)]
+```csharp
+public static IMapper ResolveMapper()
+{
+    var services = new ServiceCollection();
+    services.AddNCMapper();
+    var provider = services.BuildServiceProvider();
+    return provider.GetRequiredService<IMapper>();
+}
+```
 
 Source code resides in `samples/NCMapper.Samples/06-Infrastructure/DIScenarios.cs`, covering sub-scenarios such as DI registration, `IMapper` injection, and mapping usage.
 

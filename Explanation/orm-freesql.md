@@ -12,9 +12,37 @@
 
 The following runnable examples assume `using NCMapper;` and the `NCMapper.FreeSql` extension are in scope, with conditions set according to sample data:
 
-[!code-csharp[List Projection: ToList](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto)]
-[!code-csharp[Single Item Projection: First](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_SingleTableAsDto_SingleTableFirst)]
-[!code-csharp[Async Terminal Methods: ToListAsync and FirstAsync](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_FreeSqlAsyncTerminals)]
+```csharp
+public static List<UserDto> SingleTableAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Age > 20)
+        .OrderBy(u => u.Age)
+        .AsDto()
+        .ToList<UserDto>();
+```
+```csharp
+public static UserDto? SingleTableFirst(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .Where(u => u.Id == 1)
+        .AsDto()
+        .First<UserDto>();
+```
+```csharp
+public static async Task<(List<UserDto> All, UserDto? First)> FreeSqlAsyncTerminals(IFreeSql fsql)
+{
+    // Async list terminal
+    var all = await fsql.Select<UserEntity>()
+        .Where(u => u.Age > 18)
+        .AsDto()
+        .ToListAsync<UserDto>();
+    // Async first terminal (null when no rows)
+    var first = await fsql.Select<UserEntity>()
+        .Where(u => u.Id == 1)
+        .AsDto()
+        .FirstAsync<UserDto>();
+    return (all, first);
+}
+```
 
 #### Multi-Table Compose Queries
 
@@ -36,7 +64,16 @@ By default, mapping proceeds via the **projection expression path**, where FreeS
 
 #### Paginated Queries
 
-[!code-csharp[ToPagedListAsync — Asynchronous Pagination (page, TotalPages, and TotalCount states are available on the returned PagedList)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_FreeSqlPagedAsync)]
+```csharp
+public static async Task<PagedList<UserDto>> FreeSqlPagedAsync(IFreeSql fsql)
+{
+    var page = await fsql.Select<UserEntity>()
+        .Where(u => u.Age > 18)
+        .AsDto()
+        .ToPagedListAsync<UserDto>(1, 20);
+    return page;
+}
+```
 
 Pagination is performed entirely on the SQL side (both paths below apply): first, `Count()` retrieves the total count; then, `Page(page, pageSize)` executes the paginated query.
 
@@ -58,7 +95,17 @@ Pagination is performed entirely on the SQL side (both paths below apply): first
 
 **Chunked Query with `ToChunkDto`**:
 
-[!code-csharp[FreeSql ToChunkDto — Callback-Based Chunked Processing](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToChunkDto)]
+```csharp
+public static List<UserDto> ToChunkDto(IFreeSql fsql)
+{
+    var all = new List<UserDto>();
+    fsql.Select<UserEntity>()
+        .OrderBy(u => u.Id)
+        .AsDto()
+        .ToChunkDto<UserDto>(2, chunk => all.AddRange(chunk));
+    return all;
+}
+```
 
 #### Supported Query Patterns and Boundaries
 
@@ -68,10 +115,45 @@ Pagination is performed entirely on the SQL side (both paths below apply): first
 
 The first four patterns (with runnable examples):
 
-[!code-csharp[WhereIf — Dynamic Filtering](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WhereIfFilter)]
-[!code-csharp[WithSql — Subquery as Data Source](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_WithSqlAsDto)]
-[!code-csharp[Subquery Filtering (Exists / In / Any Predicates)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_AnySubquery)]
-[!code-csharp[Include / IncludeMany (Collection navigations handled automatically in fallback path)](~/samples/NCMapper.Samples/05-Orm/FreeSqlMultiTableScenarios.cs#FreeSqlMultiTable_IncludeManyNavigation)]
+```csharp
+public static List<UserDto> WhereIfFilter(IFreeSql fsql, int? minAge)
+    => fsql.Select<UserEntity>()
+        .WhereIf(minAge.HasValue, u => u.Age >= minAge!.Value)
+        .AsDto()
+        .ToList<UserDto>();
+```
+```csharp
+public static List<UserDto> WithSqlAsDto(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .WithSql("SELECT * FROM UserEntity WHERE Age > 0")
+        .AsDto()
+        .ToList<UserDto>();
+```
+```csharp
+public static List<WikiCategoryDto> AnySubquery(IFreeSql fsql)
+    => fsql.Select<WikiCategory>()
+        .Where(cat => fsql.Select<WikiCategory>().Any(sub => sub.ParentId == cat.Id))
+        .AsDto()
+        .ToList<WikiCategoryDto>();
+```
+```csharp
+public static List<CatalogDto> IncludeManyNavigation(IFreeSql fsql)
+{
+    var catalogs = fsql.Select<CatalogEntity>()
+        .IncludeMany(c => c.Products)
+        .AsDto()
+        .ToList<CatalogDto>();
+
+    OutputHelper.Dump("503-include-many-navigation", "Catalog + IncludeMany(Products) (one-to-many navigation collection projection)", catalogs);
+    // Assert: nested collections non-empty with correct content (Electronics catalog 3 items, Books catalog 1 item)
+    var electronics = catalogs.FirstOrDefault(c => c.Name == "电子产品");
+    if (electronics == null || electronics.Products.Count != 3)
+        OutputHelper.Error("503-include-many-navigation: Electronics catalog should have 3 products after navigation collection projection");
+    if (catalogs.Any(c => c.Products.Any(p => p.Title.Length == 0)))
+        OutputHelper.Error("503-include-many-navigation: nested element mapping has an empty title (CatalogProductEntity → CatalogProductDto failed)");
+    return catalogs;
+}
+```
 
 Other native FreeSql chain forms (NCMapper consumes `AsDto()` only *after* these):
 
@@ -152,7 +234,12 @@ public class MenuDto
 
 Runnable tree-projection example (same fluent chain pattern; demo types correspond to Wiki hierarchy):
 
-[!code-csharp[ToTreeList — Tree Projection (automatic LEFT JOIN for parent-child relationships + MapList for tree assembly)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToTreeList)]
+```csharp
+public static List<WikiTreeNodeDto> ToTreeList(IFreeSql fsql)
+    => fsql.Select<WikiTreeNode>()
+        .AsDto()
+        .ToTreeList<WikiTreeNodeDto>();
+```
 
 Constraints and Compatibility:
 
@@ -164,7 +251,12 @@ Constraints and Compatibility:
 
 `ToDictionary<TTarget>(keySelector)` / `ToDictionaryAsync<TTarget>(keySelector, ct)` assemble projection results into a dictionary. `keySelector` is a `Func<>` executed in-memory (no SQL translation required):
 
-[!code-csharp[ToDictionary — Runnable Dictionary Projection (keySelector operates on source entity)](~/samples/NCMapper.Samples/05-Orm/FreeSqlScenarios.cs#OrmProjection_ToDictionary)]
+```csharp
+public static Dictionary<int, UserDto> ToDictionary(IFreeSql fsql)
+    => fsql.Select<UserEntity>()
+        .AsDto()
+        .ToDictionary<int, UserDto>(u => u.Id);
+```
 
 #### AsDto with Mapping Transfer
 

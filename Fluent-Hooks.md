@@ -19,17 +19,34 @@ The `handler` must be a **statically resolvable method group**: the target metho
 
 **Attribute-based syntax** (class-level annotation; `Inherited = false`: derived DTOs do *not* inherit hooks — explicit re-annotation is required; consistent scope with `[MapTree]`):
 
-[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring)](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto)]
+```csharp
+[MapFrom(typeof(HookOrderEntity))]
+[BeforeMapping(typeof(HookHost), nameof(HookHost.AttrNormalize))]
+[AfterMapping(typeof(HookHost), nameof(HookHost.AttrComputeTotal))]
+public class AttrHookDto
+{
+```
 
-[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Id](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Id)]
+```csharp
+public int Id { get; set; }
+```
 
-[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Title](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Title)]
+```csharp
+public string Title { get; set; } = "";
+```
 
-[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Qty](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Qty)]
+```csharp
+public int Qty { get; set; }
+```
 
-[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · NormalizedTitle](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_NormalizedTitle)]
+```csharp
+public string NormalizedTitle { get; set; } = "";
+```
 
-[!code-csharp[Attribute-based dual hooks (two-parameter host form + \[MapFrom\] anchoring) · Total](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_AttrHookDto_Total)]
+```csharp
+    public string Total { get; set; } = "";
+}
+```
 
 - **Two-parameter constructor**: `[BeforeMapping(typeof(HookHost), nameof(HookHost.AttrNormalize))]` — statically locates a static callback method on the specified type (recommended pattern; enables centralizing reusable methods in a common host class across entities, aligning stylistically with `[Convert(typeof(X), nameof(X.M))]`).  
 - **One-parameter constructor**: `[BeforeMapping(nameof(Normalize))]` — resolves within the scope of the DTO class annotated with the attribute (including all `partial` parts, but excluding base-class inheritance and outer nested types). If `nameof(OtherType.M)` is used, only the method name is retained; if the method resides outside the DTO, the two-parameter form *must* be used — otherwise `NCMAP038` is reported.  
@@ -37,9 +54,22 @@ The `handler` must be a **statically resolvable method group**: the target metho
 
 Implementation of the host methods referenced by the two-parameter constructor (`HookHost` supports both hooks; verified via `dotnet run --scenario 104`; hooks write to **derived fields** — i.e., properties on the DTO side with names matching no source-side property; mapping assignments affect only source-backed properties and never overwrite hook outputs):
 
-[!code-csharp[HookHost dual-hook methods (AttrNormalize/AttrComputeTotal)](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookHostAttrMethods)]
+```csharp
+public static void AttrNormalize(HookOrderEntity src, AttrHookDto dst)
+{
+    HooksLog.Steps.Add("Before");
+    HooksLog.BeforeSeenTitle = dst.Title;
+    dst.NormalizedTitle = src.Title.Trim().ToUpperInvariant();
+}
+```
 
-[!code-csharp[HookHost dual-hook methods (AttrNormalize/AttrComputeTotal) · AttrComputeTotal](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookHostAttrMethods_AttrComputeTotal)]
+```csharp
+public static void AttrComputeTotal(HookOrderEntity src, AttrHookDto dst)
+{
+    HooksLog.Steps.Add("After");
+    dst.Total = (src.Qty * src.UnitPrice).ToString("0.00");
+}
+```
 
 - **`AttrNormalize` (pre-hook)**: Executes after target construction but before the first property assignment — trims and uppercases `src.Title`, writing the result into the derived field `dst.NormalizedTitle`.  
 - **`AttrComputeTotal` (post-hook)**: Executes after all property assignments — computes `dst.Total` as `src.Qty * src.UnitPrice`.
@@ -70,10 +100,74 @@ Implementation of the host methods referenced by the two-parameter constructor (
 
 **Runnable example** (`dotnet run --scenario 104` validates execution; includes Fluent dual-hook chain + attribute-based dual hooks + cross-pair signature filtering):
 
-[!code-csharp[Fluent dual-hook chain (chained `Before` + `After` method groups)](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookFluentMapper)]
+```csharp
+[MapperConfig]
+public class HookFluentMapper
+{
+```
 
-[!code-csharp[Fluent dual-hook chain (chained `Before` + `After` method groups) · Configure](~/samples/NCMapper.Samples/01-Fluent/HookModels.cs#FluentHooks_HookFluentMapper_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        cfg.For<HookOrderEntity, HookOrderDto>()
+           .BeforeMapping(HookHost.Normalize)
+           .AfterMapping(HookHost.ComputeTotal);
+    }
+}
+```
 
 Scenario output verifies correct phase ordering (`Before` → assignment → `After`), presence of derived-field outputs, preservation of mapped properties, and observation of old `dst` values in `_Update` mode:
 
-[!code-csharp[Hook phase assertions (four sub-scenarios in scenario 104)](~/samples/NCMapper.Samples/01-Fluent/FluentHooksScenarios.cs#FluentHooks_Run)]
+```csharp
+public static void Run()
+{
+    // 1. Fluent side new instance: Before -> assign -> After phases + derived fields + mapped properties kept as-is
+    HooksLog.Reset();
+    var order = new HookOrderEntity { Id = 1, Title = " hello world ", Qty = 3, UnitPrice = 500.0 };
+    var dto = FluentNew(order);
+    OutputHelper.Dump("104-fluent-hooks", order, dto);
+    if (dto.NormalizedTitle != "HELLO WORLD")
+        OutputHelper.Error($"104-fluent-hooks: NormalizedTitle BeforeMapping pre-processing should be HELLO WORLD (actual: {dto.NormalizedTitle})");
+    if (dto.Total != "1500.00")
+        OutputHelper.Error($"104-fluent-hooks: Total AfterMapping computation should be 1500.00 (actual: {dto.Total})");
+    if (dto.Title != " hello world ")
+        OutputHelper.Error($"104-fluent-hooks: Title should be mapped as-is (hooks only write derived fields, actual: {dto.Title})");
+    if (HooksLog.Steps.Count != 2 || HooksLog.Steps[0] != "Before" || HooksLog.Steps[1] != "After")
+        OutputHelper.Error($"104-fluent-hooks: execution phases should be Before→After (actual: {string.Join("→", HooksLog.Steps)})");
+    if (HooksLog.BeforeSeenTitle != "")
+        OutputHelper.Error($"104-fluent-hooks: in new-instance mode dst.Title should be the initializer empty string at Before time (actual: \"{HooksLog.BeforeSeenTitle}\")");
+
+    // 2. Fluent side _Update: Before sees dst old value (update preserves existing values)
+    HooksLog.Reset();
+    var existing = new HookOrderDto { Id = 9, Title = "old-title", NormalizedTitle = "STALE", Total = "0.00" };
+    var order2 = new HookOrderEntity { Id = 2, Title = "  second  ", Qty = 2, UnitPrice = 250.0 };
+    FluentUpdate(order2, existing);
+    OutputHelper.Dump("104-fluent-hooks-update", order2, existing);
+    if (HooksLog.BeforeSeenTitle != "old-title")
+        OutputHelper.Error($"104-fluent-hooks-update: _Update mode Before should see dst old value old-title (actual: \"{HooksLog.BeforeSeenTitle}\")");
+    if (existing.NormalizedTitle != "SECOND")
+        OutputHelper.Error($"104-fluent-hooks-update: NormalizedTitle should be recomputed to SECOND (actual: {existing.NormalizedTitle})");
+    if (existing.Total != "500.00")
+        OutputHelper.Error($"104-fluent-hooks-update: Total should be recomputed to 500.00 (actual: {existing.Total})");
+
+    // 3. Attribute side: class-level [BeforeMapping]/[AfterMapping] (two-parameter host form) -- output isomorphic to the Fluent side
+    HooksLog.Reset();
+    var attrDto = AttributeSide(order);
+    OutputHelper.Dump("104-attr-hooks", order, attrDto);
+    if (attrDto.NormalizedTitle != "HELLO WORLD" || attrDto.Total != "1500.00")
+        OutputHelper.Error($"104-attr-hooks: attribute-side hook output mismatch (NormalizedTitle={attrDto.NormalizedTitle}, Total={attrDto.Total})");
+    if (HooksLog.Steps.Count != 2 || HooksLog.Steps[0] != "Before" || HooksLog.Steps[1] != "After")
+        OutputHelper.Error($"104-attr-hooks: execution phases should be Before→After (actual: {string.Join("→", HooksLog.Steps)})");
+
+    // 4. Cross-pair signature filtering (D-d): pairs with mismatched signatures emit no hooks and raise no diagnostics
+    HooksLog.Reset();
+    var crossDto = CrossPairFilter(new HookNoteSource { Note = "note-x" });
+    OutputHelper.Dump("104-cross-pair-filter", "HookNoteSource→AttrHookDto (hook signature mismatch)", crossDto);
+    if (HooksLog.Steps.Count != 0)
+        OutputHelper.Error($"104-cross-pair-filter: signature-mismatched pair should not emit hooks (actual: {string.Join("→", HooksLog.Steps)})");
+    if (crossDto.NormalizedTitle != "" || crossDto.Total != "")
+        OutputHelper.Error($"104-cross-pair-filter: derived fields should stay at defaults (NormalizedTitle={crossDto.NormalizedTitle}, Total={crossDto.Total})");
+    if (crossDto.Title != "note-x")
+        OutputHelper.Error($"104-cross-pair-filter: cross-pair Map(Title←Note) failed (actual: {crossDto.Title})");
+}
+```

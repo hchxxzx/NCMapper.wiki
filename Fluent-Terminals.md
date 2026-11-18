@@ -42,31 +42,133 @@
 
 **Runnable Examples** (`dotnet run --scenario 105` for live validation; all four shapes — named method group, inline transcription, full-source, and same-anchor composition — coexist in one chain):
 
-[!code-csharp[Four `MapWhen` Shapes in One Chain (Fluent)](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MapWhenFluentMapper)]
+```csharp
+[MapperConfig]
+public class MapWhenFluentMapper
+{
+```
 
-[!code-csharp[Four `MapWhen` Shapes in One Chain (Fluent) · Configure](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MapWhenFluentMapper_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        cfg.For<MwItemEntity, MwItemDto>()
+           .Member(d => d.Name).MapWhen(MwRules.HasContent)
+           .Member(d => d.Score).MapWhen<MwItemEntity>(s => s.Score >= 90)
+           .Member(d => d.KindTag).From(s => s.Kind)
+           .Member(d => d.KindTag).MapWhen<MwItemEntity>(MwRules.IsKindA)
+           .Member(d => d.BoundedScore).From(s => s.BoundedSource)
+           .Member(d => d.BoundedScore).MapWhen<MwItemEntity>(s => s.BoundedSource > 0);
+    }
+}
+```
 
 Feature-side property-level guard (predicate method declared on the DTO itself — self-contained per-type):
 
-[!code-csharp[Feature-side `\[MapWhen\]` Property-Level Guard](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto)]
+```csharp
+[MapFrom(typeof(MwItemEntity))]
+public class MwAttrItemDto
+{
+```
 
-[!code-csharp[Feature-side `\[MapWhen\]` Property-Level Guard · Id](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_Id)]
+```csharp
+public int Id { get; set; }
+```
 
-[!code-csharp[Feature-side `\[MapWhen\]` Property-Level Guard · Name](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_Name)]
+```csharp
+[MapWhen(nameof(HasContent))]
+public string Name { get; set; } = "";
+```
 
-[!code-csharp[Feature-side `\[MapWhen\]` Property-Level Guard · Score](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_Score)]
+```csharp
+public int Score { get; set; }
+```
 
-[!code-csharp[Feature-side `\[MapWhen\]` Property-Level Guard · HasContent](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MwAttrItemDto_HasContent)]
+```csharp
+    public static bool HasContent(string value) => !string.IsNullOrWhiteSpace(value);
+}
+```
 
 Scenario output validates skip semantics: all-true → full mapping; false condition on new object → retains default; `_Update` with false condition → preserves existing value, true condition → updates normally; feature-side behavior is isomorphic:
 
-[!code-csharp[`MapWhen` Skip-Value Assertions (Scenario 105 — Four Sub-Scenarios)](~/samples/NCMapper.Samples/01-Fluent/MapWhenScenarios.cs#MapWhen_Run)]
+```csharp
+public static void Run()
+{
+    // 1. Fluent all-true: all four guards hit
+    var item = new MwItemEntity { Id = 1, Name = "alpha", Score = 95, Kind = "A", BoundedSource = 7 };
+    var dto = FluentSide(item);
+    OutputHelper.Dump("105-mapwhen-all-true", item, dto);
+    if (dto.Name != "alpha" || dto.Score != 95 || dto.KindTag != "A" || dto.BoundedScore != 7)
+        OutputHelper.Error($"105-mapwhen-all-true: all-true scenario should map everything (Name={dto.Name}, Score={dto.Score}, KindTag={dto.KindTag}, BoundedScore={dto.BoundedScore})");
+
+    // 2. Fluent all-false (new instance): false condition -- keep default / initializer values
+    var item2 = new MwItemEntity { Id = 2, Name = "", Score = 10, Kind = "B", BoundedSource = 0 };
+    var dto2 = FluentSide(item2);
+    OutputHelper.Dump("105-mapwhen-all-false", item2, dto2);
+    if (dto2.Name != "" || dto2.Score != 0 || dto2.KindTag != "" || dto2.BoundedScore != 0)
+        OutputHelper.Error($"105-mapwhen-all-false: false condition should keep defaults (Name=\"{dto2.Name}\", Score={dto2.Score}, KindTag=\"{dto2.KindTag}\", BoundedScore={dto2.BoundedScore})");
+    if (dto2.Id != 2)
+        OutputHelper.Error($"105-mapwhen-all-false: unguarded property Id should map as usual (actual: {dto2.Id})");
+
+    // 3. Fluent _Update: false condition -- keep dst existing values; true condition -- update
+    var existing = new MwItemDto { Id = 3, Name = "keep-me", Score = 77, KindTag = "keep-tag", BoundedScore = 55 };
+    var item3 = new MwItemEntity { Id = 4, Name = "", Score = 95, Kind = "B", BoundedSource = 3 };
+    FluentUpdate(item3, existing);
+    OutputHelper.Dump("105-mapwhen-update-keep", item3, existing);
+    if (existing.Name != "keep-me")
+        OutputHelper.Error($"105-mapwhen-update-keep: Name should keep existing value keep-me when condition is false (actual: {existing.Name})");
+    if (existing.KindTag != "keep-tag")
+        OutputHelper.Error($"105-mapwhen-update-keep: KindTag should keep existing value keep-tag when condition is false (actual: {existing.KindTag})");
+    if (existing.Score != 95 || existing.BoundedScore != 3)
+        OutputHelper.Error($"105-mapwhen-update-keep: true-condition properties should update (Score={existing.Score}, BoundedScore={existing.BoundedScore})");
+
+    // 4. Attribute side [MapWhen]: property-level guard (predicate method declared on the DTO itself)
+    var attrDto = AttributeSide(item);
+    OutputHelper.Dump("105-mapwhen-attr", item, attrDto);
+    if (attrDto.Name != "alpha")
+        OutputHelper.Error($"105-mapwhen-attr: true predicate should map Name (actual: {attrDto.Name})");
+    var attrDto2 = AttributeSide(item2);
+    OutputHelper.Dump("105-mapwhen-attr-false", item2, attrDto2);
+    if (attrDto2.Name != "")
+        OutputHelper.Error($"105-mapwhen-attr-false: false predicate should keep default (actual: \"{attrDto2.Name}\")");
+}
+```
 
 Runnable demonstration of `MapWhen` inline lambda transcription (Scenario 108):
 
-[!code-csharp[Capture-Free Inline Lambda Allowed (True/False Path Comparison)](~/samples/NCMapper.Samples/01-Fluent/InlineLambdaScenarios.cs#FluentInline_Passthrough)]
+```csharp
+public static void InlinePassthrough()
+{
+    var pass = Mapper.Map<InlineScoreEntity, InlineScoreDto>(new InlineScoreEntity { Score = 85, Name = "pass" });
+    var blocked = Mapper.Map<InlineScoreEntity, InlineScoreDto>(new InlineScoreEntity { Score = 40, Name = "blocked" });
+    OutputHelper.Dump("108-inline-passthrough",
+        "captureless inline predicate Score>=60: pass=85 / blocked=40", new[] { pass, blocked });
+    // Assert: the true path applies the mapping while the false path is intercepted by the guard (demo is valid once guard semantics are observable;
+    // Map returns a nullable, so `?.` turns a "null return" into an assert failure instead of a null-reference crash)
+    if (pass?.Score != 85)
+        OutputHelper.Error("108-inline-passthrough: mapping not applied when guard is true");
+    if (blocked?.Score != 0)
+        OutputHelper.Error("108-inline-passthrough: not blocked when guard is false (Score should stay at default 0)");
+}
+```
 
-[!code-csharp[Captured Scenario Resolved via Static Method Group](~/samples/NCMapper.Samples/01-Fluent/InlineLambdaScenarios.cs#FluentInline_CapturedExtracted)]
+```csharp
+public static void CapturedExtractedToStatic()
+{
+    // [X] compile-time rejected form (F41: captures outer state) -- cannot be embedded in a runnable project:
+    //    var threshold = 60;
+    //    cfg.For<S, T>().Member(d => d.Score).MapWhen<S>(s => s.Score >= threshold);  // F41 Error
+    //
+    // [OK] extracted to a static method group (the actual declaration of this scenario, see InlineThresholdMapper):
+
+    var pass = Mapper.Map<InlineScoreEntity, InlineThresholdDto>(new InlineScoreEntity { Score = 72, Name = "static-pass" });
+    var blocked = Mapper.Map<InlineScoreEntity, InlineThresholdDto>(new InlineScoreEntity { Score = 30, Name = "static-blocked" });
+    OutputHelper.Dump("108-captured-extracted",
+        "captured scenario extracted to static method group (threshold 60): pass=72 / blocked=30", new[] { pass, blocked });
+    // Assert: the static method group predicate takes effect at runtime (threshold decision correct; `?.` as above, a null result lands as an assert failure)
+    if (pass?.Score != 72 || blocked?.Score != 0)
+        OutputHelper.Error("108-captured-extracted: static method group guard did not apply by threshold");
+}
+```
 
 ## `MapCtorParam`: Explicit Constructor Parameter Binding
 
@@ -100,9 +202,32 @@ Runnable demonstration of `MapWhen` inline lambda transcription (Scenario 108):
 
 **Runnable Examples** (`dotnet run --scenario 106` for live validation; both shapes + `record` boundary clarification, including element-level usage with `.MapList`):
 
-[!code-csharp[`MapCtorParam` Dual Shapes and `record` Boundary Clarification](~/samples/NCMapper.Samples/01-Fluent/CpModels.cs#CtorParam_CtorParamFluentMapper)]
+```csharp
+[MapperConfig]
+public class CtorParamFluentMapper
+{
+```
 
-[!code-csharp[`MapCtorParam` Dual Shapes and `record` Boundary Clarification · Configure](~/samples/NCMapper.Samples/01-Fluent/CpModels.cs#CtorParam_CtorParamFluentMapper_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        // Form 1 (primary, recommended): source-lambda symbol anchor (single-segment pure property path)
+        cfg.For<CpPersonEntity, CpPersonView>()
+           .MapCtorParam("name", p => p.FullName)
+           .MapCtorParam("age", p => p.Age);
+
+        // Form 2 (secondary): source property-name string (generation-time symbol resolution + typo diagnostic F51)
+        cfg.For<CpOrderEntity, CpOrderView>()
+           .MapCtorParam("orderNo", "OrderNo")
+           .MapCtorParam("id", "Id");
+
+        // record scenario: the existing .Map suffices (match key = target property name, ctor params receive it automatically)
+        cfg.For<CpPersonEntity, CpRecordDto>()
+           .Member(d => d.Name).From(s => s.FullName)
+           .Member(d => d.Age).From(s => s.Age);
+    }
+}
+```
 
 ## MapSubclass: Polymorphic Subtype Mapping
 
@@ -151,32 +276,273 @@ Runnable demonstration of `MapWhen` inline lambda transcription (Scenario 108):
 
 **Runnable Example** (`dotnet run --scenario 107` for live validation; covers all four dispatch families, fallback, reverse mapping, and attribute-side registration):
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto)]
+```csharp
+[MapFrom(typeof(ScAnimalEntity))]
+[MapSubclass(typeof(ScDogEntity), typeof(ScAttrDogDto))]
+[MapSubclass(typeof(ScCatEntity), typeof(ScAttrCatDto))]
+public class ScAttrAnimalDto
+{
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · ScAttrAnimalDto_Name](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrAnimalDto_Name)]
+```csharp
+public string Name { get; set; } = "";
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · ScAttrAnimalDto_Weight](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrAnimalDto_Weight)]
+```csharp
+    public double Weight { get; set; }
+}
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · ScAttrDogDto](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrDogDto)]
+```csharp
+public class ScAttrDogDto : ScAttrAnimalDto
+{
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · ScAttrDogDto_Breed](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrDogDto_Breed)]
+```csharp
+    public string Breed { get; set; } = "";
+}
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · ScAttrCatDto](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrCatDto)]
+```csharp
+public class ScAttrCatDto : ScAttrAnimalDto
+{
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · ScAttrCatDto_Indoor](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_ScAttrCatDto_Indoor)]
+```csharp
+    public bool Indoor { get; set; }
+}
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · SubclassFluentMapper](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_SubclassFluentMapper)]
+```csharp
+[MapperConfig]
+public class SubclassFluentMapper
+{
+```
 
-[!code-csharp[Fluent class-level registration and attribute-side multi-instance registration · SubclassFluentMapper_Configure](~/samples/NCMapper.Samples/01-Fluent/ScModels.cs#MapSubclass_ScAttrAnimalDto_SubclassFluentMapper_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        // Pair-level terminal: register two subtype pairs (generic constraints CS0311/CS0314 intercepted at the call site -- a wrong inheritance relation fails to compile)
+        cfg.For<ScAnimalEntity, ScAnimalDto>()
+           .MapSubclass<ScDogEntity, ScDogDto>()
+           .MapSubclass<ScCatEntity, ScCatDto>();
+    }
+}
+```
 
-[!code-csharp[Four-family dispatch, base-class fallback, and _Update dual-instance matching](~/samples/NCMapper.Samples/01-Fluent/SubclassScenarios.cs#MapSubclass_Dispatch)]
+```csharp
+// 1. Fluent Map dispatch: Dog -> DogDto (subclass body, dedicated fields filled)
+var dog = new ScDogEntity { Name = "Rex", Weight = 12.5, Breed = "Labrador" };
+var dogDto = FluentSide(dog);
+OutputHelper.Dump("107-subclass-map-dog", dog, dogDto);
+var asDog = dogDto as ScDogDto;
+if (asDog is null)
+    OutputHelper.Error($"107-subclass-map-dog: DogEntity should dispatch to DogDto (actual: {dogDto.GetType().Name})");
+else if (asDog.Breed != "Labrador" || asDog.Name != "Rex")
+    OutputHelper.Error($"107-subclass-map-dog: subclass body should map dedicated fields (Breed={asDog.Breed}, Name={asDog.Name})");
+
+// 2. Fluent Map dispatch: Cat -> CatDto
+var cat = new ScCatEntity { Name = "Mia", Weight = 4.2, Indoor = true };
+var catDto = FluentSide(cat);
+OutputHelper.Dump("107-subclass-map-cat", cat, catDto);
+var asCat = catDto as ScCatDto;
+if (asCat is null)
+    OutputHelper.Error($"107-subclass-map-cat: CatEntity should dispatch to CatDto (actual: {catDto.GetType().Name})");
+else if (!asCat.Indoor)
+    OutputHelper.Error($"107-subclass-map-cat: subclass field Indoor should be true");
+
+// 3. Unregistered derived type falls back to the base catch-all body: Bird goes through the AnimalDto base body (subclass-dedicated fields have no source)
+var bird = new ScBirdEntity { Name = "Kiwi", Weight = 0.9, Wingspan = 0.4 };
+var birdDto = FluentSide(bird);
+OutputHelper.Dump("107-subclass-fallback-bird", bird, birdDto);
+if (birdDto.GetType() != typeof(ScAnimalDto))
+    OutputHelper.Error($"107-subclass-fallback-bird: unregistered derived type should fall back to base body AnimalDto (actual: {birdDto.GetType().Name})");
+if (birdDto.Name != "Kiwi" || birdDto.Weight != 0.9)
+    OutputHelper.Error($"107-subclass-fallback-bird: fallback body should map base fields as usual (Name={birdDto.Name}, Weight={birdDto.Weight})");
+
+// 4. MapList mixed list: per-element dispatch by runtime type + fallback
+var zoo = new List<ScAnimalEntity> { dog, cat, bird };
+var zooDtos = Mapper.MapList<ScAnimalEntity, ScAnimalDto>(zoo);
+OutputHelper.Dump("107-subclass-maplist", zoo, zooDtos);
+if (zooDtos is null || zooDtos.Count != 3)
+    OutputHelper.Error("107-subclass-maplist: 3 elements should produce 3 DTOs");
+else if (zooDtos[0] is not ScDogDto || zooDtos[1] is not ScCatDto || zooDtos[2] is not ScAnimalDto)
+    OutputHelper.Error($"107-subclass-maplist: elements should dispatch one by one (actual: {zooDtos[0].GetType().Name}/{zooDtos[1].GetType().Name}/{zooDtos[2].GetType().Name})");
+
+// 5. _Update dual-instance match: dst runtime type DogDto -- route to subclass body; dst runtime type base class -- fall back to base body (F50 dual-instance-fallback)
+var dogExisting = new ScDogDto { Name = "old", Weight = 0, Breed = "keep-breed" };
+FluentUpdate(dog, dogExisting);
+OutputHelper.Dump("107-subclass-update-dispatch", dog, dogExisting);
+if (dogExisting.Breed != "Labrador" || dogExisting.Name != "Rex")
+    OutputHelper.Error($"107-subclass-update-dispatch: dual-instance match should route to subclass body (Name={dogExisting.Name}, Breed={dogExisting.Breed})");
+
+var baseExisting = new ScAnimalDto { Name = "old", Weight = 0 };
+FluentUpdate(dog, baseExisting);
+OutputHelper.Dump("107-subclass-update-fallback", dog, baseExisting);
+if (baseExisting.Name != "Rex" || baseExisting.Weight != 12.5)
+    OutputHelper.Error($"107-subclass-update-fallback: non-subclass dst should fall back to base body and update common fields (Name={baseExisting.Name}, Weight={baseExisting.Weight})");
+
+// 6. Reverse subclass pair (registration is not one-way; the reverse registration arm is produced automatically): DogDto -> DogEntity
+var reverseSrc = new ScDogDto { Name = "Back", Weight = 9.9, Breed = "Corgi" };
+var reverseEntity = Mapper.Map<ScDogDto, ScDogEntity>(reverseSrc);
+OutputHelper.Dump("107-subclass-reverse", reverseSrc, reverseEntity);
+if (reverseEntity is null || reverseEntity.Breed != "Corgi" || reverseEntity.Name != "Back")
+    OutputHelper.Error($"107-subclass-reverse: reverse subclass pair should be auto-generated and map dedicated fields (Breed={reverseEntity?.Breed}, Name={reverseEntity?.Name})");
+```
 
 ## `From` Terminal Family Composition and Runtime Metadata
 
 The `.Member(dest).From(...)` terminal family supports multi-segment composition and cross-type binding (cross-type conversions are handled internally by generated code). Details of `Compose`-style cross-source declarations (shorthand + grouped blocks) are available at runtime via `RuntimeSnapshotStore.TryGetFluentDetailMeta` (corresponding to `reference/architecture-map.md` §6 `RuntimeComposeMapping`). All three composition forms—including detailed `Compose` metadata—are demonstrated and individually asserted in scenario 109 (`dotnet run --scenario 109`):
 
-[!code-csharp[Three composition forms of the From terminal family and Compose cross-source declarations (Mapper configuration)](~/samples/NCMapper.Samples/01-Fluent/RuntimeComposeScenarios.cs#RuntimeCompose_Declarations)]
+```csharp
+[MapperConfig]
+public class RcComposeMapper
+{
+```
 
-[!code-csharp[Three composition forms of the From terminal family and Compose cross-source declarations (Mapper configuration) · Configure](~/samples/NCMapper.Samples/01-Fluent/RuntimeComposeScenarios.cs#RuntimeCompose_Declarations_Configure)]
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        cfg.For<RcOrderEntity, RcOrderDto>()
+           // cross-type From: int source -> string target (a type pair with no viable conversion reports NCMAP027 at generation time)
+           .Member(d => d.ScoreText).From(s => s.Score)
+           // From + Format + Mask (FormatThenMask: format first, then mask)
+           // From + Format + Mask + ConvertBack written as one chained segment (FormatThenMask forward; ConvertBack closes the round-trip and clears NCMAP_F67)
+           .Member(d => d.CreatedAt).From(s => s.CreatedAt).Format("yyyy-MM-dd").Mask<RcYearMask>()
+           .Member(d => d.CreatedAt).ConvertBack((Func<string, DateTime>)RcParsers.ParseDate)
+           // From + Mask + MapWhen (triple stacking: condition -> mask -> assign; the condition looks at the source field value before conversion)
+           .Member(d => d.CardMasked).From(s => s.CardNo).Mask<MaskBankCard>().MapWhen(v => !string.IsNullOrWhiteSpace(v))
+           // Compose shorthand: bind a single field to a sub-source
+           .Member(d => d.CustomerName).FromSource<RcCustomerSub>(s => s.Name)
+           // Compose group block: multiple fields on the same sub-source (From + Mask / From + Format + Mask inside the block)
+           .FromSource<RcCustomerSub>(c =>
+           {
+               c.Member(d => d.CustomerPhone).From(s => s.Phone).Mask<MaskPhone>();
+               c.Member(d => d.JoinedAt).From(s => s.MemberSince).Format("yyyy-MM-dd").Mask<RcYearMask>();
+           });
+    }
+}
+```
 
-[!code-csharp[Scenario 109 full sub-scenario assertions and runtime metadata retrieval](~/samples/NCMapper.Samples/01-Fluent/RuntimeComposeScenarios.cs#RuntimeCompose_Run)]
+```csharp
+public static void Run()
+{
+    var order = NewOrder();
+    var customer = NewCustomer();
+
+    // 1. Primary face: Mapper.Map (FromSource fields keep defaults; all main-chain stacking forms take full effect)
+    var primary = Mapper.Map<RcOrderEntity, RcOrderDto>(order)!;
+    OutputHelper.Dump("109-compose-primary-face",
+        new { order, customer },
+        new { primary.ScoreText, primary.CreatedAt, primary.CardMasked, primary.CustomerName, primary.CustomerPhone, primary.JoinedAt });
+
+    if (primary.ScoreText != "42")
+        OutputHelper.Error($"109-compose-primary-face: cross-type From (int -> string) output mismatch (actual: \"{primary.ScoreText}\")");
+    if (primary.CreatedAt != "2026-**-**")
+        OutputHelper.Error($"109-compose-primary-face: FormatThenMask (From+Format+Mask) output mismatch (actual: \"{primary.CreatedAt}\")");
+    if (primary.CardMasked != "6222****0123")
+        OutputHelper.Error($"109-compose-primary-face: From+Mask+MapWhen output mismatch (actual: \"{primary.CardMasked}\")");
+    if (primary.CustomerName != "" || primary.CustomerPhone != "" || primary.JoinedAt != "")
+        OutputHelper.Error("109-compose-primary-face: FromSource fields should keep defaults on primary face (materialized split)");
+
+    // 2. MapWhen false condition: blank card number -- skip assignment, CardMasked keeps default
+    var blankCard = NewOrder();
+    blankCard.CardNo = "   ";
+    var blankMapped = Mapper.Map<RcOrderEntity, RcOrderDto>(blankCard)!;
+    OutputHelper.Dump("109-compose-mapwhen-false", new { blankCard.CardNo }, new { blankMapped.CardMasked });
+    if (blankMapped.CardMasked != "")
+        OutputHelper.Error($"109-compose-mapwhen-false: false guard should skip assignment (actual: \"{blankMapped.CardMasked}\")");
+
+    // 3. Compose face: main chain + sub-source composed in one pass (fields carried by Compose details take values here)
+    var composed = Mapper.Compose<RcOrderDto>(order, customer)!;
+    OutputHelper.Dump("109-compose-composed-face",
+        new { order, customer },
+        new { composed.CustomerName, composed.CustomerPhone, composed.JoinedAt, composed.ScoreText, composed.CreatedAt });
+
+    if (composed.CustomerName != "ZhaoLiu")
+        OutputHelper.Error($"109-compose-composed-face: shorthand FromSource binding mismatch (actual: \"{composed.CustomerName}\")");
+    if (composed.CustomerPhone != "137****2222")
+        OutputHelper.Error($"109-compose-composed-face: in-block From+Mask output mismatch (actual: \"{composed.CustomerPhone}\")");
+    if (composed.JoinedAt != "2024-**-**")
+        OutputHelper.Error($"109-compose-composed-face: in-block Format output mismatch (actual: \"{composed.JoinedAt}\")");
+
+    // 4. Runtime metadata: ComposeMappings non-empty and key fields aligned item by item (RuntimeComposeMapping consumer face)
+    var (hit, composeMappings) = ReadComposeMetadata(typeof(RcOrderDto));
+    OutputHelper.Dump("109-runtime-compose-meta", new
+    {
+        dto = typeof(RcOrderDto).Name,
+        hit,
+        count = composeMappings.Length,
+        mappings = Array.ConvertAll(composeMappings, c => new
+        {
+            c.TargetPropertyName,
+            c.SubSourceTypeName,
+            c.SourcePathNames,
+            c.HasMask,
+            c.MaskTypeName,
+            c.HasConverter,
+            c.IsFromJson,
+            c.HasIndex,
+            c.FormatString,
+        }),
+    });
+
+    if (!hit)
+    {
+        OutputHelper.Error("109-runtime-compose-meta: TryGetFluentDetailMeta should hit the on-state Fluent detail entry for RcOrderDto");
+        return;
+    }
+    if (composeMappings.Length != 3)
+        OutputHelper.Error($"109-runtime-compose-meta: ComposeMappings should carry 3 rows (CustomerName/CustomerPhone/JoinedAt), actual: {composeMappings.Length}");
+
+    // 4a. Shorthand binding: target property name / sub-source type / source path segments
+    var nameCm = FindByTarget(composeMappings, "CustomerName");
+    if (nameCm is null)
+        OutputHelper.Error("109-runtime-compose-meta: ComposeMappings missing row for TargetPropertyName=\"CustomerName\"");
+    else
+    {
+        if (nameCm.SubSourceTypeRef != typeof(RcCustomerSub))
+            OutputHelper.Error($"109-runtime-compose-meta: CustomerName SubSourceTypeRef mismatch (actual: {nameCm.SubSourceTypeRef?.Name ?? "<null>"})");
+        if (nameCm.SubSourceTypeName != typeof(RcCustomerSub).FullName)
+            OutputHelper.Error($"109-runtime-compose-meta: CustomerName SubSourceTypeName mismatch (actual: \"{nameCm.SubSourceTypeName}\")");
+        if (nameCm.SourcePathNames is not { Length: 1 } || nameCm.SourcePathNames[0] != "Name")
+            OutputHelper.Error($"109-runtime-compose-meta: CustomerName SourcePathNames should be [\"Name\"] (actual: [{string.Join(",", nameCm.SourcePathNames)}])");
+        if (nameCm.HasMask || nameCm.HasConverter || nameCm.IsFromJson || nameCm.HasIndex || nameCm.FormatString != null)
+            OutputHelper.Error("109-runtime-compose-meta: CustomerName should carry no transform slot (HasMask/HasConverter/IsFromJson/HasIndex/FormatString all clear)");
+    }
+
+    // 4b. In-block From+Mask: the mask carrier lands on the Compose detail
+    var phoneCm = FindByTarget(composeMappings, "CustomerPhone");
+    if (phoneCm is null)
+        OutputHelper.Error("109-runtime-compose-meta: ComposeMappings missing row for TargetPropertyName=\"CustomerPhone\"");
+    else
+    {
+        if (phoneCm.SourcePathNames is not { Length: 1 } || phoneCm.SourcePathNames[0] != "Phone")
+            OutputHelper.Error($"109-runtime-compose-meta: CustomerPhone SourcePathNames should be [\"Phone\"] (actual: [{string.Join(",", phoneCm.SourcePathNames)}])");
+        if (!phoneCm.HasMask || phoneCm.MaskTypeName != typeof(MaskPhone).FullName)
+            OutputHelper.Error($"109-runtime-compose-meta: CustomerPhone HasMask/MaskTypeName mismatch (HasMask={phoneCm.HasMask}, MaskTypeName=\"{phoneCm.MaskTypeName}\")");
+    }
+
+    // 4c. In-block From+Format+Mask: FormatString and Mask carried together (FormatThenMask on the Compose side)
+    var joinedCm = FindByTarget(composeMappings, "JoinedAt");
+    if (joinedCm is null)
+        OutputHelper.Error("109-runtime-compose-meta: ComposeMappings missing row for TargetPropertyName=\"JoinedAt\"");
+    else
+    {
+        if (joinedCm.SourcePathNames is not { Length: 1 } || joinedCm.SourcePathNames[0] != "MemberSince")
+            OutputHelper.Error($"109-runtime-compose-meta: JoinedAt SourcePathNames should be [\"MemberSince\"] (actual: [{string.Join(",", joinedCm.SourcePathNames)}])");
+        if (!joinedCm.HasMask || joinedCm.MaskTypeName != typeof(RcYearMask).FullName)
+            OutputHelper.Error($"109-runtime-compose-meta: JoinedAt HasMask/MaskTypeName mismatch (HasMask={joinedCm.HasMask}, MaskTypeName=\"{joinedCm.MaskTypeName}\")");
+        if (joinedCm.FormatString != "yyyy-MM-dd")
+            OutputHelper.Error($"109-runtime-compose-meta: JoinedAt FormatString should be \"yyyy-MM-dd\" (actual: \"{joinedCm.FormatString}\")");
+    }
+
+    // 4d. Negative probe: undeclared target properties are unreachable in the details (guards against tautological asserts of the "index always hits" kind)
+    if (FindByTarget(composeMappings, "NoSuchProperty") is not null)
+        OutputHelper.Error("109-runtime-compose-meta: FindByTarget should miss for undeclared target property \"NoSuchProperty\"");
+
+    // 5. Read-facade semantics for non-Compose DTOs: unregistered type -- false (conservative degradation path on the consumer side)
+    if (RuntimeSnapshotStore.TryGetFluentDetailMeta(typeof(string), out _))
+        OutputHelper.Error("109-runtime-compose-meta: TryGetFluentDetailMeta should return false for unregistered type System.String");
+}
+```

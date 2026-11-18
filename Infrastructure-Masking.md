@@ -73,7 +73,10 @@ public class MaskedUserDto
 
 A runnable version where masking happens automatically during mapping (`dto.Phone == "138****5678"`, `dto.Email` in masked form):
 
-[!code-csharp[Mapping with immediate masking (`MaskPhone`/`MaskEmail` annotations)](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MaskedUserMap)]
+```csharp
+public static MaskedUserDto MaskedUserMap(MaskUserEntity src)
+    => Mapper.Map<MaskUserEntity, MaskedUserDto>(src)!;
+```
 
 **Key Points**:
 
@@ -94,7 +97,13 @@ public class JapanPhoneMask : IMask
 
 A runnable implementation of `Mask` (Sample Scenario 605: retain first 3 + last 2 digits, mask middle with `*`):
 
-[!code-csharp[Custom masking implementation: `JapanPhoneMask.Mask`](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_JapanPhoneMask_Mask)]
+```csharp
+public string Mask(string? value)
+{
+    if (string.IsNullOrEmpty(value) || value.Length < 5) return value ?? "";
+    return value[..3] + "****" + value[^2..];
+}
+```
 
 ---
 
@@ -104,19 +113,43 @@ A runnable implementation of `Mask` (Sample Scenario 605: retain first 3 + last 
 
 ### 2.1 `Override`: Replace a Masking Implementation
 
-[!code-csharp[Runtime mask implementation replacement (`Override`)](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
+```csharp
+public static void OverrideMask<TMask>(IMask impl) where TMask : IMask
+    => MaskProvider.Override<TMask>(impl);
+```
 
 ### 2.2 `Resolve`: Retrieve the Current Masking Instance
 
-[!code-csharp[Retrieving current mask instance via `MaskProvider.Resolve` (generic and non-generic overloads)](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResolveMask)]
+```csharp
+public static IMask ResolveMask<TMask>() where TMask : IMask
+    => MaskProvider.Resolve(typeof(TMask));
+```
 
 ### 2.3 `Clear`: Restore Default Implementations
 
-[!code-csharp[Clearing all overrides to restore built-in defaults](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResetMasks)]
+```csharp
+public static void ResetMasks()
+    => MaskProvider.Clear();
+
+```
 
 ### 2.4 Complete Example: Internationalization Scenario Switching
 
-[!code-csharp[Conditional `Override` for multi-region deployments — zero changes to mapping code](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_MultiLocaleSwap)]
+```csharp
+public static UserDto MultiLocaleSwap(string region, UserEntity src)
+{
+    if (region == "JP")
+    {
+        // JP locale: swap implementations before the first mapping call of each mask type
+        MaskProvider.Override<NCMapper.MaskPhone>(new JapanPhoneMask());
+        MaskProvider.Override<NCMapper.MaskChineseName>(new JapanNameMask());
+    }
+    // Mapping code stays unchanged; the active masks depend on the locale config above
+    var dto = Mapper.Map<UserEntity, UserDto>(src)!;
+    MaskProvider.Clear();
+    return dto;
+}
+```
 
 **Key Points**:
 
@@ -252,9 +285,55 @@ public class GoodMask : IMask
 
 This page contains runnable demos (Scenario 605):
 
-[!code-csharp[Comparison of 9 built-in masking implementations (original value → masked value)](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_BuiltinNine)]
+```csharp
+public static void BuiltinNineDemo()
+{
+    var samples = new (string Name, IMask Impl, string Raw)[]
+    {
+        ("MaskPhone",        new NCMapper.MaskPhone(),        "13812345678"),
+        ("MaskIdCard",       new NCMapper.MaskIdCard(),       "110101199001011234"),
+        ("MaskBankCard",     new NCMapper.MaskBankCard(),     "6222020200112233"),
+        ("MaskEmail",        new NCMapper.MaskEmail(),        "user@example.com"),
+        ("MaskChineseName",  new NCMapper.MaskChineseName(),  "张三丰"),
+        ("MaskAddress",      new NCMapper.MaskAddress(),      "北京市海淀区中关村大街1号"),
+        ("MaskIp",           new NCMapper.MaskIp(),           "192.168.10.23"),
+        ("MaskLicensePlate", new NCMapper.MaskLicensePlate(), "京A12345"),
+        ("MaskLandline",     new NCMapper.MaskLandline(),     "010-66886688"),
+    };
 
-[!code-csharp[Custom `IMask` registration and restoration (Provider layer)](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_CustomProvider)]
+    // Anonymous type instead of ValueTuple: OutputHelper.Dump goes through System.Text.Json serialization,
+    // tuple Item1/Item2/Item3 are fields not properties, ignored by the serializer by default -> output would be all empty objects {}
+    var rows = samples
+        .Select(x => new { Name = x.Name, Raw = x.Raw, Masked = x.Impl.Mask(x.Raw) })
+        .ToList();
+    OutputHelper.Dump("605-builtin-nine", $"Built-in mask implementations ({rows.Count} total, raw → masked)", rows);
+    // Assert: each implementation's masked output must differ from the raw value and contain the mask character (anti "fake mask" -- unchanged output means the demo is void)
+    foreach (var r in rows)
+        if (r.Masked == r.Raw || !r.Masked.Contains('*'))
+            OutputHelper.Error($"605-builtin-nine: {r.Name} masked output invalid (unchanged or no mask character)");
+}
+```
+
+```csharp
+public static void CustomProviderDemo()
+{
+    // register a custom implementation (takes effect immediately at the Provider layer: Resolve consults _overrides first)
+    MaskScenarios.OverrideMask<NCMapper.MaskPhone>(new JapanPhoneMask());
+    var resolved = MaskScenarios.ResolveMask<NCMapper.MaskPhone>();
+    OutputHelper.Dump("605-custom-provider", "ResolveMask<MaskPhone> after OverrideMask", resolved.GetType().Name);
+    // Assert: the Provider-layer registration took effect (resolved to the custom implementation)
+    if (resolved is not JapanPhoneMask)
+        OutputHelper.Error($"605-custom-provider: Override registration not effective (resolved to {resolved.GetType().Name})");
+
+    // Reset restores the default
+    MaskScenarios.ResetMasks();
+    var restored = MaskScenarios.ResolveMask<NCMapper.MaskPhone>();
+    OutputHelper.Dump("605-custom-provider-restore", "ResolveMask<MaskPhone> after ResetMasks()", restored.GetType().Name);
+    // Assert: default implementation restored (JapanPhoneMask has been cleared)
+    if (restored is JapanPhoneMask)
+        OutputHelper.Error("605-custom-provider: custom implementation still active after ResetMasks (default not restored)");
+}
+```
 
 ## Companion Examples
 
@@ -265,15 +344,31 @@ dotnet run --scenario 605
 
 Core example source code (single-source-of-truth; verifiable via `dotnet run --scenario`):
 
-[!code-csharp[Masking mapping](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing)]
+```csharp
+public static UserDto MaskedMap(UserEntity src)
+    => Mapper.Map<UserEntity, UserDto>(src)!;
+```
 
-[!code-csharp[Masking mapping · `MaskedCustomerMap`](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_MaskedCustomerMap)]
+```csharp
+public static CustomerDto MaskedCustomerMap(CustomerEntity src)
+    => Mapper.Map<CustomerEntity, CustomerDto>(src)!;
+```
 
-[!code-csharp[Masking mapping · `ResolveMask`](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResolveMask)]
+```csharp
+public static IMask ResolveMask<TMask>() where TMask : IMask
+    => MaskProvider.Resolve(typeof(TMask));
+```
 
-[!code-csharp[Masking mapping · `OverrideMask`](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_OverrideMask)]
+```csharp
+public static void OverrideMask<TMask>(IMask impl) where TMask : IMask
+    => MaskProvider.Override<TMask>(impl);
+```
 
-[!code-csharp[Masking mapping · `ResetMasks`](~/samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs#Mask_ConvertUsing_ResetMasks)]
+```csharp
+public static void ResetMasks()
+    => MaskProvider.Clear();
+
+```
 
 Source code is located at `samples/NCMapper.Samples/06-Infrastructure/MaskScenarios.cs`, covering four sub-scenarios: built-in masking, runtime `Override`, `Resolve` validation, and `Clear` restoration.
 

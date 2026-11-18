@@ -6,7 +6,10 @@ After mapping rules are declared, issues such as mismatched property names, inco
 
 ### 12.1 Runtime Validation
 
-[!code-csharp[Full-scan of `\[MapFrom\]`-annotated type pairs + per-type validation + report printing](~/samples/NCMapper.Samples/06-Infrastructure/ValidationScenarios.cs#Validation_ValidationScenarios_ValidateAll)]
+```csharp
+public static List<MapValidationResult> ValidateAll()
+    => Mapper.Validate();
+```
 
 **Validation message language**: Report rows, summary prefixes, detail items, `PrintReport` headers and totals, and downgrade-reason row prefixes switch according to `CurrentUICulture` (defaulting to Chinese for `zh-CN`, English for `en-US`, e.g., `⚠️ Src → Dst: 3/5 properties mapped, 1 unmapped: ...`). In contrast, validation messages embedded in generated code by the source generator are fixed in English (hardcoded at compile time and unaffected by runtime culture—thus, mixed-language output may occur in `zh` environments, e.g., outer UI in Chinese + inner generated messages in English; this behavior is by design).
 

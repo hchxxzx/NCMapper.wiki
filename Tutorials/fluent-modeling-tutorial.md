@@ -83,7 +83,17 @@ Translate each requirement from Section 1 into a Fluent terminal call:
 
 Concise illustration (matching sample `FluentBasics_ChainOrderMapper`):  
 
-[!code-csharp[Fluent Basic Chain: From (name remap/nested) + Ignore + Mask + AfterMapping](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper_Configure)]  
+```csharp
+public static void Configure(FluentMappingConfig cfg)
+{
+    cfg.For<ChainOrderEntity, ChainOrderDto>()
+       .Member(d => d.OrderId).From(s => s.Id)
+       .Member(d => d.CustomerName).From(s => s.Customer.Name)
+       .Member(d => d.InternalNote).Ignore()
+       .Member(d => d.CustomerPhone).Mask<MaskPhone>()
+       .AfterMapping(ApplyComputedFields);
+}
+```
 
 Note: The method referenced by `.AfterMapping` must be `public` or `internal static`; declaring it `private` triggers diagnostic `NCMAP_F12`.
 
@@ -108,7 +118,14 @@ Two key usage points for `.Format`:
 
 For custom conversion logic beyond format strings (e.g., full-entity aggregation, constant injection, multi-field composition), use `.Convert` to bind a converter method. Choose among four overloads based on input granularity (matching sample `FluentConvert_Convert`):  
 
-[!code-csharp[Fluent Convert: Four Overloads (T0 const / T1 field / T2 full source / T3 composite)](~/samples/NCMapper.Samples/01-Fluent/CvModels.cs#FluentConvert_Convert)]  
+```csharp
+// Pair A1: four Convert forms (T0 constant / T1 field value / T2 whole source / T3 composite) -- forward demo
+cfg.For<CvConvEntity, CvConvDto>()
+   .Member(d => d.FullSummary).Convert(CvConverters.BuildSummary)                      // T2 whole source (method group used directly)
+   .Member(d => d.BatchNo).Convert(CvConverters.BatchNo)                               // T0 constant (method group used directly)
+   .Member(d => d.AgeBand).Convert<int>(CvConverters.ToBand)                   // T1 field value (explicit type arg -- inference guidance)
+   .Member(d => d.ModifiedText).Convert<DateTime>(CvConverters.FormatModified); // T3 composite (explicit type arg)
+```
 
 Converter methods are ordinary static methods — they may reside in the configuration class or in separate utility classes.  
 
@@ -131,7 +148,19 @@ public static class MwRules
 }
 ```  
 
-[!code-csharp[MapWhen Conditional Guards: Named predicate + inline lambda + same-anchor composition](~/samples/NCMapper.Samples/01-Fluent/MwModels.cs#MapWhen_MapWhenFluentMapper_Configure)]  
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        cfg.For<MwItemEntity, MwItemDto>()
+           .Member(d => d.Name).MapWhen(MwRules.HasContent)
+           .Member(d => d.Score).MapWhen<MwItemEntity>(s => s.Score >= 90)
+           .Member(d => d.KindTag).From(s => s.Kind)
+           .Member(d => d.KindTag).MapWhen<MwItemEntity>(MwRules.IsKindA)
+           .Member(d => d.BoundedScore).From(s => s.BoundedSource)
+           .Member(d => d.BoundedScore).MapWhen<MwItemEntity>(s => s.BoundedSource > 0);
+    }
+}
+```
 
 `.From` and `.MapWhen` can **coexist on the same anchor** (both begin with `.Member(d => d.X)` — anchoring the destination first, then specifying source or condition). Execution order follows chain order — a primary reason for choosing the Fluent channel. Two notes:  
 ① Inline lambda predicates receive the *entire source object* — **type inference is unavailable, so `<TSource>` must be explicitly specified**. Named predicate methods with parameter names matching source field names can omit the type argument.  
@@ -142,7 +171,26 @@ public static class MwRules
 
 If the target DTO is designed as immutable (get-only properties + constructor initialization), property assignment fails — instead, use `.MapCtorParam` to bind source values to constructor parameters. Two supported forms, plus a `record` special case:  
 
-[!code-csharp[Fluent MapCtorParam: Two Constructor Parameter Binding Forms](~/samples/NCMapper.Samples/01-Fluent/CpModels.cs#CtorParam_CtorParamFluentMapper_Configure)]  
+```csharp
+    public static void Configure(FluentMappingConfig cfg)
+    {
+        // Form 1 (primary, recommended): source-lambda symbol anchor (single-segment pure property path)
+        cfg.For<CpPersonEntity, CpPersonView>()
+           .MapCtorParam("name", p => p.FullName)
+           .MapCtorParam("age", p => p.Age);
+
+        // Form 2 (secondary): source property-name string (generation-time symbol resolution + typo diagnostic F51)
+        cfg.For<CpOrderEntity, CpOrderView>()
+           .MapCtorParam("orderNo", "OrderNo")
+           .MapCtorParam("id", "Id");
+
+        // record scenario: the existing .Map suffices (match key = target property name, ctor params receive it automatically)
+        cfg.For<CpPersonEntity, CpRecordDto>()
+           .Member(d => d.Name).From(s => s.FullName)
+           .Member(d => d.Age).From(s => s.Age);
+    }
+}
+```
 
 We recommend Form 1 (source lambda, symbol-level checking). In Form 2, a typo in the property name triggers `NCMAP_F51` at compile time. For `record` targets, positional parameters map directly to same-named properties — standard `.Map` suffices to feed them to the constructor; no `MapCtorParam` is needed.
 
@@ -152,7 +200,11 @@ We recommend Form 1 (source lambda, symbol-level checking). In Form 2, a typo in
 
 No manual registration is required — configuration classes activate automatically when their assembly loads. Two invocation styles produce identical results:  
 
-[!code-csharp[Unified runtime fallback (for undeclared type pairs)](~/samples/NCMapper.Samples/01-Fluent/FluentModels.cs#FluentBasics_ChainOrderMapper)]  
+```csharp
+[MapperConfig]
+public class ChainOrderMapper
+{
+```
 
 Both styles execute the same generated code — differing only in the entry point layer (see [Dual-Engine Architecture](../explanation/dual-engine.md)).  
 

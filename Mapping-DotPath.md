@@ -112,6 +112,9 @@ In the reverse direction (DTO → Entity), nested paths perform **write-back** (
 
 This page includes a runnable demo (Scenario 201: Dot Path Flattening):
 
-[!code-csharp[Dot Path and Flattening: AddressCity ← Address.City](~/samples/NCMapper.Samples/02-Declarative/BasicScenarios.cs#BasicMapping_DotPath)]
+```csharp
+public static UserDotPathDto DotPath(UserEntity src)
+    => Mapper.Map<UserEntity, UserDotPathDto>(src)!;
+```
 - [FreeSql Multi-Table](../orm/freesql-multi-table.md): Dot paths in Compose projections  
 - [Nested Object Scenarios Explained](../../explanation/mechanics/nested-mapping.md): Complete coverage of flattening and reverse write-back scenarios

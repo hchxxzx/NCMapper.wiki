@@ -390,7 +390,10 @@ When multiple assemblies declare conflicting configurations, the first freeze th
 
 ## Reading and Debugging
 
-[!code-csharp[Reading global config read-only view](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal)]
+```csharp
+public static GlobalCfgUserDtoGlobal MapGlobal(GlobalCfgUserEntity src)
+    => Mapper.Map<GlobalCfgUserEntity, GlobalCfgUserDtoGlobal>(src)!;
+```
 
 Useful for debugging, logging, and test assertions; underlying list arrays are never exposed.
 
@@ -404,9 +407,38 @@ Useful for debugging, logging, and test assertions; underlying list arrays are n
 
 ## Runnable Demo (Scenario 606)
 
-[!code-csharp[Naming Strategy and Ignore Lists (SnakeCase Matching + Global Ignore)](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_StrategyAndIgnore)]
+```csharp
+public static void StrategyAndIgnoreDemo()
+{
+    var src = MakeEntity();
+    var dto = MapGlobal(src);
+    OutputHelper.Dump("606-strategy-and-ignore", src, dto);
+    // Assert: SnakeCase matching effective + global ignore effective
+    if (dto.UserName != "alice" || dto.PhoneNumber != "13812345678")
+        OutputHelper.Error("606-strategy-and-ignore: SnakeCase naming strategy matching not effective");
+    if (dto.RowVersion.Length != 0)
+        OutputHelper.Error("606-strategy-and-ignore: global IgnoreNames did not ignore RowVersion");
+    var view = Mapper.GetGlobalConfig();
+    if (view == null || view.NamingStrategy != NamingStrategy.SnakeCase
+        || !(view.IgnoreNames ?? []).Contains("RowVersion"))
+        OutputHelper.Error("606-strategy-and-ignore: frozen config view does not match declaration");
+}
+```
 
-[!code-csharp[Fluent Override Gate Interacting with Naming Strategy (overrideIgnore restores globally ignored field)](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_FluentInteract)]
+```csharp
+public static void FluentInteractDemo()
+{
+    var src = MakeEntity();
+    var fluentDto = Mapper.Map<GlobalCfgUserEntity, GlobalCfgFluentDto>(src);
+    OutputHelper.Dump("606-fluent-interact", "Fluent explicit renamed Map + overrideIgnore exemption", fluentDto);
+    // Assert: renamed Map effective (snake_case source -> PascalCase target) + exemption gate rescues the field dropped by global ignore
+    // (Map returns a nullable, so `?.` turns a "null return" into an assert failure instead of a null-reference crash)
+    if (fluentDto?.UserName != "alice")
+        OutputHelper.Error("606-fluent-interact: Fluent renamed Map not effective");
+    if (fluentDto?.RowVersion.Length != 3)
+        OutputHelper.Error("606-fluent-interact: overrideIgnore exemption not effective (RowVersion should be mapped)");
+}
+```
 
 ## Migration Comparison
 
@@ -417,8 +449,45 @@ Runnable examples reside in `samples/NCMapper.Samples/` (Scenario 606, verifying
 
 Core example source (single-source-of-truth):
 
-[!code-csharp[Global config in effect (MapGlobal)](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal)]
+```csharp
+public static GlobalCfgUserDtoGlobal MapGlobal(GlobalCfgUserEntity src)
+    => Mapper.Map<GlobalCfgUserEntity, GlobalCfgUserDtoGlobal>(src)!;
+```
 
-[!code-csharp[Global config in effect (MapGlobal) · RunSummary](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_RunSummary)]
+```csharp
+public static string RunSummary()
+{
+    var src = MakeEntity();
+    var explicitDto = MapExplicit(src);
+    var globalDto = MapGlobal(src);
 
-[!code-csharp[Global config in effect (MapGlobal) · Run](~/samples/NCMapper.Samples/06-Infrastructure/GlobalConfigScenarios.cs#GlobalConfig_MapGlobal_Run)]
+    // Consistency check: the per-property attribute version and the global-config version produce identical results
+    var consistent = explicitDto.Id == globalDto.Id
+        && explicitDto.UserName == globalDto.UserName
+        && explicitDto.PhoneNumber == globalDto.PhoneNumber;
+
+    var view = Mapper.GetGlobalConfig();
+    var summary = string.Join(Environment.NewLine,
+        "[606_GlobalConfig] Migration comparison: attribute annotations → global config",
+        $"  Explicit-annotation version: Id={explicitDto.Id} UserName={explicitDto.UserName} Phone={explicitDto.PhoneNumber} RowVersion={(explicitDto.RowVersion.Length == 0 ? "(ignored)" : $"{explicitDto.RowVersion.Length}B")}",
+        $"  Global-config version      : Id={globalDto.Id} UserName={globalDto.UserName} Phone={globalDto.PhoneNumber} RowVersion={(globalDto.RowVersion.Length == 0 ? "(ignored)" : $"{globalDto.RowVersion.Length}B")}",
+        $"  Paths consistent           : {(consistent ? "✅ yes" : "❌ no")}",
+        $"  Frozen config              : NamingStrategy={view?.NamingStrategy}, IgnoreNames=[{string.Join(",", view?.IgnoreNames ?? [])}]");
+
+    if (!consistent)
+        throw new InvalidOperationException("Migration comparison failed: explicit-annotation version and global-config version produced inconsistent mapping results");
+
+    return summary;
+}
+```
+
+```csharp
+public static void Run()
+{
+    Console.WriteLine(RunSummary());
+    Console.WriteLine(F7ToEntityIgnoreReverse());
+    StrategyAndIgnoreDemo();
+    FluentInteractDemo();
+}
+
+```
