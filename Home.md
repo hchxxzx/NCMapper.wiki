@@ -50,5 +50,20 @@ net8.0 / net9.0 / net10.0
 
 ---
 
-> 本 Wiki 的操作指南页由仓库 `docs/zh-CN` 自动同步生成，请勿直接编辑；
-> 修改请提 PR 到 [仓库文档目录](https://github.com/hchxxzx/NCMapper/tree/main/docs/zh-CN)。
+## 操作指南（自动生成）
+
+<!-- wiki-sync 自动生成：docs/zh-CN/how-to 域结构 → wiki 扁平页（<Domain>-<Page>） -->
+
+完整目录见左侧侧边栏。以下页面由仓库 `docs/zh-CN` 自动同步，**请勿直接在 Wiki 编辑**；
+修改请提 PR 到 [仓库文档目录](https://github.com/hchxxzx/NCMapper/tree/main/docs/zh-CN)。
+
+| 域 | 内容 |
+| --- | --- |
+| Aot | 裁剪与 NativeAOT 部署 |
+| Fluent | 链式声明：基础 / 类型转换 / 格式化 / 从源读值 / 钩子 / 终结算子 |
+| Declarative | 特性标注：基础 / 进阶 / 映射形态 |
+| Orm | EF Core / FreeSql / Dapper 投影与分页 |
+| DeepCopy | 深拷贝策略 |
+| Compose | 多源合成 |
+| Infrastructure | DI / 全局配置 / 脱敏 / 性能 / 管道 / 校验 |
+| Mapping | 点号路径 / 列表映射到父对象 |
