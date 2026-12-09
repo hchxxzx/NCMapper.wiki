@@ -1,87 +1,12 @@
 <details open>
 <summary><b>Languages</b></summary>
 
-- [English](En-Home)
 - [中文](Zh-Home)
+- [English](En-Home)
 
 </details>
 
 <details open>
-<summary><b>English</b></summary>
-
-## How-to Guides
-### Aot
-- [AOT / NativeAOT Deployment](En-Aot-Deployment)
-### Compose
-- [Multi-Source Composition with Compose](En-Compose-Compose)
-### Declarative
-- [Advanced Attribute Forms](En-Declarative-Advanced)
-- [Basic Mapping (Attribute-Based Channel)](En-Declarative-Basics)
-- [Property-Level Formatting (MapFormat Channel)](En-Declarative-MapFormat)
-### DeepCopy
-- [Deep Copy](En-DeepCopy-DeepCopy)
-### Fluent
-- [Fluent Basics (Chained Declaration Entry Point)](En-Fluent-Basics)
-- [Fluent Convert / ConvertBack: Bidirectional Custom Conversion](En-Fluent-Convert)
-- [Fluent Formatting (`.Format` Terminal)](En-Fluent-Format)
-- [Fluent FromSource: Cross-Source Binding](En-Fluent-FromSource)
-- [Fluent Hooks: Lifecycle Hooks](En-Fluent-Hooks)
-- [Fluent Four-Terminal Operators: `MapWhen`, `MapCtorParam`, `MapSubclass`](En-Fluent-Terminals)
-### Infrastructure
-- [DI Integration and Configuration](En-Infrastructure-Di)
-- [Global Map Configuration](En-Infrastructure-GlobalConfig)
-- [Data Masking](En-Infrastructure-Masking)
-- [Performance and Best Practices](En-Infrastructure-Performance)
-- [Pipeline](En-Infrastructure-Pipeline)
-- [Validation and Diagnostics](En-Infrastructure-Validation)
-### Mapping
-- [Dot Paths and Nested Mapping](En-Mapping-DotPath)
-- [`MapListInto`: Batch In-Place Mapping (Reuse Scenarios)](En-Mapping-MapListInto)
-### Orm
-- [Dapper Integration (Part II): Advanced Terminal Methods](En-Orm-DapperAdvanced)
-- [Dapper Integration (I): Query Methods](En-Orm-DapperQuery)
-- [EF Core Projection](En-Orm-EfcoreProjection)
-- [FreeSql Projection (Part III): Advanced Terminal Methods](En-Orm-FreesqlAdvanced)
-- [FreeSql Projection (II): Multi-Table Queries](En-Orm-FreesqlMultiTable)
-- [FreeSql Projection (I): Single-Table AsDto](En-Orm-FreesqlSingleTable)
-### Other
-- [Appendix B: Frequently Asked Questions (FAQ)](En-Faq)
-- [Common Pitfalls and Diagnostics](En-Pitfalls)
-### GettingStarted
-- [Installation and Package Selection](En-GettingStarted-Installation)
-- [Migrating from Other Mapping Libraries: Concept Mapping](En-GettingStarted-MigratingFromOtherMappers)
-- [What Is NCMapper?](En-GettingStarted-Overview)
-- [Quick Start](En-GettingStarted-Quickstart)
-- [15-Minute Getting Started Tutorial](En-GettingStarted-Tutorial15min)
-### Tutorials
-- [Multi-Source Composition (Compose) Scenario Walkthrough](En-Tutorials-ComposeTutorial)
-- [Deep Copy Scenario Walkthrough](En-Tutorials-DeepcopyTutorial)
-- [Fluent Channel Modeling Tutorial: Building an Order Converter from Scratch](En-Tutorials-FluentModelingTutorial)
-- [Daily Bidirectional Mapping Walkthrough: User Profile Page and Profile Update](En-Tutorials-MappingTutorial)
-- [Sensitive Data Masking Tutorial: Compliance-Driven Masking in a Customer Support Backend](En-Tutorials-MaskingTutorial)
-- [ORM Projection Scenario Tutorial](En-Tutorials-OrmProjectionTutorial)
-- [Web Project Integration Tutorial: Integrating with ASP.NET Core](En-Tutorials-WebIntegrationTutorial)
-### Explanation
-- [Adaptive Routing Mechanism](En-Explanation-AdaptiveRouting)
-- [Multi-Source Composition (Compose)](En-Explanation-Compose)
-- [Deep Copy System](En-Explanation-DeepCopy)
-- [Dual-Channel Architecture Principles](En-Explanation-DualChannel)
-- [Dual-Engine Architecture Principles](En-Explanation-DualEngine)
-- [Limitations and Considerations](En-Explanation-Limitations)
-- [ORM Degradation Mechanism](En-Explanation-OrmDegradation)
-- [NCMapper.EFCore Extension Package](En-Explanation-OrmEfcoreDapper)
-- [NCMapper.FreeSql Extension Package](En-Explanation-OrmFreesql)
-- [Paged Result Model: `PagedList<T>`](En-Explanation-OrmModels)
-- [ORM Projection](En-Explanation-OrmProjectionDesign)
-- [Performance Optimization Mechanisms](En-Explanation-Performance)
-- [Reverse Mapping Semantics](En-Explanation-ReverseMappingSemantics)
-- [Source Generators](En-Explanation-SourceGenerator)
-- [Mapping Trace](En-Explanation-Tracing)
-- [Mapping Validation](En-Explanation-Validation)
-
-</details>
-
-<details>
 <summary><b>中文</b></summary>
 
 ## 操作指南
@@ -153,5 +78,80 @@
 - [源生成器](Zh-Explanation-SourceGenerator)
 - [映射诊断 Trace](Zh-Explanation-Tracing)
 - [映射验证](Zh-Explanation-Validation)
+
+</details>
+
+<details>
+<summary><b>English</b></summary>
+
+## How-to Guides
+### Aot
+- [AOT / NativeAOT Deployment](En-Aot-Deployment)
+### Compose
+- [Multi-Source Composition with Compose](En-Compose-Compose)
+### Declarative
+- [Advanced Attribute Forms](En-Declarative-Advanced)
+- [Basic Mapping (Attribute-Based Channel)](En-Declarative-Basics)
+- [Property-Level Formatting (MapFormat Channel)](En-Declarative-MapFormat)
+### DeepCopy
+- [Deep Copy](En-DeepCopy-DeepCopy)
+### Fluent
+- [Fluent Basics (Chained Declaration Entry Point)](En-Fluent-Basics)
+- [Fluent Convert / ConvertBack: Bidirectional Custom Conversion](En-Fluent-Convert)
+- [Fluent Formatting (`.Format` Terminal)](En-Fluent-Format)
+- [Fluent FromSource: Cross-Source Binding](En-Fluent-FromSource)
+- [Fluent Hooks: Lifecycle Hooks](En-Fluent-Hooks)
+- [Fluent Four-Terminal Operators: `MapWhen`, `MapCtorParam`, `MapSubclass`](En-Fluent-Terminals)
+### Infrastructure
+- [DI Integration and Configuration](En-Infrastructure-Di)
+- [Global Map Configuration](En-Infrastructure-GlobalConfig)
+- [Data Masking](En-Infrastructure-Masking)
+- [Performance and Best Practices](En-Infrastructure-Performance)
+- [Pipeline](En-Infrastructure-Pipeline)
+- [Validation and Diagnostics](En-Infrastructure-Validation)
+### Mapping
+- [Dot Paths and Nested Mapping](En-Mapping-DotPath)
+- [`MapListInto`: Batch In-Place Mapping (Reuse Scenarios)](En-Mapping-MapListInto)
+### Orm
+- [Dapper Integration (Part II): Advanced Terminal Methods](En-Orm-DapperAdvanced)
+- [Dapper Integration (I): Query Methods](En-Orm-DapperQuery)
+- [EF Core Projection](En-Orm-EfcoreProjection)
+- [FreeSql Projection (Part III): Advanced Terminal Methods](En-Orm-FreesqlAdvanced)
+- [FreeSql Projection (II): Multi-Table Queries](En-Orm-FreesqlMultiTable)
+- [FreeSql Projection (I): Single-Table AsDto](En-Orm-FreesqlSingleTable)
+### Other
+- [Appendix B: Frequently Asked Questions (FAQ)](En-Faq)
+- [Common Pitfalls and Diagnostics](En-Pitfalls)
+### GettingStarted
+- [Installation and Package Selection](En-GettingStarted-Installation)
+- [Migrating from Other Mapping Libraries: Concept Mapping](En-GettingStarted-MigratingFromOtherMappers)
+- [What Is NCMapper?](En-GettingStarted-Overview)
+- [Quick Start](En-GettingStarted-Quickstart)
+- [15-Minute Getting Started Tutorial](En-GettingStarted-Tutorial15min)
+### Tutorials
+- [Multi-Source Composition (Compose) Scenario Walkthrough](En-Tutorials-ComposeTutorial)
+- [Deep Copy Scenario Walkthrough](En-Tutorials-DeepcopyTutorial)
+- [Fluent Channel Modeling Tutorial: Building an Order Converter from Scratch](En-Tutorials-FluentModelingTutorial)
+- [Daily Bidirectional Mapping Walkthrough: User Profile Page and Profile Update](En-Tutorials-MappingTutorial)
+- [Sensitive Data Masking Tutorial: Compliance-Driven Masking in a Customer Support Backend](En-Tutorials-MaskingTutorial)
+- [ORM Projection Scenario Tutorial](En-Tutorials-OrmProjectionTutorial)
+- [Web Project Integration Tutorial: Integrating with ASP.NET Core](En-Tutorials-WebIntegrationTutorial)
+### Explanation
+- [Adaptive Routing Mechanism](En-Explanation-AdaptiveRouting)
+- [Multi-Source Composition (Compose)](En-Explanation-Compose)
+- [Deep Copy System](En-Explanation-DeepCopy)
+- [Dual-Channel Architecture Principles](En-Explanation-DualChannel)
+- [Dual-Engine Architecture Principles](En-Explanation-DualEngine)
+- [Limitations and Considerations](En-Explanation-Limitations)
+- [ORM Degradation Mechanism](En-Explanation-OrmDegradation)
+- [NCMapper.EFCore Extension Package](En-Explanation-OrmEfcoreDapper)
+- [NCMapper.FreeSql Extension Package](En-Explanation-OrmFreesql)
+- [Paged Result Model: `PagedList<T>`](En-Explanation-OrmModels)
+- [ORM Projection](En-Explanation-OrmProjectionDesign)
+- [Performance Optimization Mechanisms](En-Explanation-Performance)
+- [Reverse Mapping Semantics](En-Explanation-ReverseMappingSemantics)
+- [Source Generators](En-Explanation-SourceGenerator)
+- [Mapping Trace](En-Explanation-Tracing)
+- [Mapping Validation](En-Explanation-Validation)
 
 </details>
