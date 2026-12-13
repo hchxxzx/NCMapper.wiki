@@ -267,7 +267,8 @@ public class ProductEntity2
 - `string → string`: `IsFromJson` has no effect—direct assignment occurs.
 - Combinations involving value types are unsupported: the property is skipped, and the skip reason is logged via `MapTracer` (visible when `GloballyEnabled` is set).
 - Empty or `null` JSON: target receives `default` (`default(T)` for value types, `null` for reference types).
-- Malformed JSON: deserialization failure throws `MapException`, wrapping the underlying `JsonException`.
+- Malformed JSON: deserialization failure throws `MapException`, wrapping the underlying `JsonException` (the message carries the underlying cause inline).
+- **Enum fields**: the default `System.Text.Json` configuration only supports **numeric** enum deserialization—`"[1,2]"` works out of the box, while `'["Active","Inactive"]'` (member-name strings) fails; supporting enum member names requires replacing the serializer and registering `JsonStringEnumConverter`—see [§2.3 Replaceable JSON Serialization Strategy](#23-replaceable-json-serialization-strategy).
 
 **Key Points**:
 
@@ -298,7 +299,100 @@ JsonSerializerBase.Current = new NewtonsoftJsonSerializer();
 - Configuration is code-only (not via `NCMapperOptions`).
 - ⚠️ **AOT Note**: `Serialize`/`Deserialize` in `JsonSerializerBase` are annotated with `[RequiresDynamicCode]` and `[RequiresUnreferencedCode]` — reflection-based JSON serialization is unavailable under NativeAOT; use source-generated `JsonSerializerContext` instead.
 
+#### Enums and JSON Strings
+
+NCMapper's default `System.Text.Json` configuration only supports **numeric** enum deserialization: `"[1,2]"` → `List<Status>` works out of the box; `'["Active","Inactive"]'` (member-name strings) throws `MapException` (underlying `JsonException`: The JSON value could not be converted to Status).
+
+To support enum member names, replace `JsonSerializerBase.Current` with a custom serializer that registers `JsonStringEnumConverter` (the built-in `SystemTextJsonSerializer` is `internal`; custom options require subclassing `JsonSerializerBase`):
+
+```csharp
+using System;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+public class StringEnumJsonSerializer : JsonSerializerBase
+{
+    private readonly JsonSerializerOptions _options = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        MaxDepth = 64,
+        Converters = { new JsonStringEnumConverter() }, // enum member names <-> numbers
+    };
+
+    public override string Serialize(object? obj) =>
+        obj == null ? "" : JsonSerializer.Serialize(obj, _options);
+
+    public override object? Deserialize(string json, Type targetType) =>
+        string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize(json, targetType, _options);
+}
+
+// Global replacement (run once at application startup)
+JsonSerializerBase.Current = new StringEnumJsonSerializer();
+```
+
+**Key Points**:
+
+- With `JsonStringEnumConverter` registered, **deserialization accepts both member-name strings and numbers** (`["Active"]` and `[1]` both work; name matching is case-insensitive by default).
+- **Serialization output changes from numbers to member names** (`List<Status>` → `["Active","Inactive"]`) — downstream consumers relying on numeric forms must account for this.
+- When `IsFromJson`/`.FromJson()` deserialization fails, the error message carries the underlying cause inline; if the target type contains an enum, it also includes a `JsonStringEnumConverter` configuration hint to help locate this setting.
+
 > **Related API**: `JsonConverter` — an engine-side helper for JSON interconversion (expression-tree lambdas and source-generated code use it to convert between objects and JSON strings; internally delegates to `JsonSerializerBase.Current`. Replacing `Current` replaces its underlying serialization implementation). (Source anchor: JsonConverter.cs:8)
+
+---
+
+### 2.4 Fallback Constants (`[MapDefault]`)
+
+When the source property value is `null`, write a compile-time constant to the target property; when the source value is non-`null`, assign the source value as usual (including type conversion).
+
+```csharp
+public class UserEntity
+{
+    public int? Age { get; set; }        // null = not filled in
+    public string? Nick { get; set; }
+}
+
+[MapFrom(typeof(UserEntity))]
+public class UserDto
+{
+    [MapDefault(18)]
+    public int Age { get; set; }
+
+    [MapDefault("anonymous")]
+    public string Nick { get; set; } = "";
+
+    [MapDefault("unknown", EmptyAsNull = true)]   // empty strings fall back too (string targets only)
+    public string Remark { get; set; } = "";
+}
+```
+
+**Behavior rules**:
+
+| Rule | Conclusion |
+|------|------------|
+| What counts as "missing" | `null` only. The empty string does **not** count — it is a legal value and is assigned as-is |
+| Want empty strings to fall back too | Named property `EmptyAsNull = true`, and it works on **`string` targets only**; other types report `NCMAP055` (Error, compile-time interception) |
+| Order when combined with transforms | Transforms run first (`[Convert]`/`[MapFormat]`/`[Mask]`/`IsFromJson`) and the fallback applies **only when the result is null**; the `[MapWhen]` guard sits outside — when the condition is false the whole property is not assigned, so Default does not apply either |
+| Conflict with `[MapIgnore]` | `[MapIgnore]` has the highest priority: when both are present Default does not execute (the property is not assigned at all) and `NCMAP051` Info is reported; `OverrideIgnore` does **not** lift that veto (but does exempt from the global ignore list) |
+| Direction | Forward only (Entity→DTO). Reverse mapping writes back through the ordinary type-conversion path without filling in the default (filling it back would make "explicitly clear to null" impossible) — `NCMAP054` Warning is reported |
+| Deep copy | `Mapper.DeepCopy` copies as-is and does not consume Default |
+| Type tiers | Primitive / `string` / enum / `null` are expressible directly; `decimal` / `Guid` / `DateTime` have no compile-time constant form (`[MapDefault(1.5)]` boxes as `double` and fails normalization to `decimal` → `NCMAP050`) → use Fluent `.Default(...)` or `[Convert]` instead |
+| ORM projection | **Not** forced to degrade — the main AsDto path translates to SQL `CASE WHEN src IS NOT NULL THEN src ELSE <constant> END` (the `EmptyAsNull` form appends `AND src <> ''`) |
+
+**No anchor, no consumption**: this attribute takes effect when its declaring class carries `[MapFrom]` (or is declared as a mapping target via Fluent); without such an anchor the annotation is not consumed and is intercepted at compile time by `NCMAP019` (same rule as the other property-level mapping attributes).
+
+The Fluent counterpart `.Default(...)` is documented in [Fluent Basics §Default](En-Fluent-Basics); the full dual-channel type-tier divergence table is in [Dual-Channel Architecture §6.1](En-Explanation-DualChannel).
+
+Runnable example (`dotnet run --scenario 110` for live validation):
+
+```csharp
+public static void Configure(FluentMappingConfig cfg)
+{
+    cfg.For<DfUserEntity, DfUserDto>()
+       .Member(d => d.Age).Default(18)
+       .Member(d => d.Nick).Default("匿名")
+       .Member(d => d.Level).Default(DfLevel.Normal);
+}
+```
 
 ---
 

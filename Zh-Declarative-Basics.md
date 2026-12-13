@@ -256,14 +256,13 @@ public class ProductEntity2
 - `string → string`：`IsFromJson` 无实际效果，直接赋值
 - 值类型参与的组合不支持：自动跳过该属性，并通过 `MapTracer` 输出跳过原因（开启 `GloballyEnabled` 时可见）
 - JSON 为空或 `null`：目标返回 `default`（值类型返回 `default(T)`，引用类型返回 `null`）
-- 畸形 JSON：反序列化失败抛 `MapException`（包装底层 `JsonException`）
+- 畸形 JSON：反序列化失败抛 `MapException`（包装底层 `JsonException`，消息随文附带底层原因）
+- **枚举字段**：默认 `System.Text.Json` 配置仅支持**数字**形式的枚举反序列化——`"[1,2]"` 开箱即用，`'["Active","Inactive"]'`（成员名字符串）会失败；支持枚举成员名需替换序列化器并注册 `JsonStringEnumConverter`，见 [§2.3 JSON 序列化策略可替换](#23-json-序列化策略可替换)
 
 **要点**：
 
 - `IsFromJson` 会触发 `RequiresDowngrade = true`——ORM 投影（`AsDto`）遇到该特性会自动**降级到内存映射**，因为 SQL 无法表达 JSON 反序列化
 - 序列化策略可替换：见 [§2.3 JSON 序列化策略可替换](#23-json-序列化策略可替换)
-
----
 
 ### 2.3 JSON 序列化策略可替换
 
@@ -289,7 +288,102 @@ JsonSerializerBase.Current = new NewtonsoftJsonSerializer();
 - 仅通过代码配置（非 `NCMapperOptions`）
 - ⚠️ **AOT 注意**：`JsonSerializerBase` 的 `Serialize`/`Deserialize` 标注了 `[RequiresDynamicCode]` 与 `[RequiresUnreferencedCode]`——反射式 JSON 序列化在 NativeAOT 下不可用，需改用源生成的 `JsonSerializerContext`
 
+#### 枚举与 JSON 字符串
+
+NCMapper 默认的 `System.Text.Json` 配置仅支持**数字**形式的枚举反序列化：`"[1,2]"` → `List<Status>` 开箱即用；`'["Active","Inactive"]'`（成员名字符串）会抛 `MapException`（底层 `JsonException`：The JSON value could not be converted to Status）。
+
+要支持枚举成员名，替换 `JsonSerializerBase.Current` 为注册了 `JsonStringEnumConverter` 的自定义序列化器（内置 `SystemTextJsonSerializer` 为 `internal`，自定义选项须继承 `JsonSerializerBase` 自行实现）：
+
+```csharp
+using System;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+public class StringEnumJsonSerializer : JsonSerializerBase
+{
+    private readonly JsonSerializerOptions _options = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        MaxDepth = 64,
+        Converters = { new JsonStringEnumConverter() }, // 枚举成员名 ↔ 数字
+    };
+
+    public override string Serialize(object? obj) =>
+        obj == null ? "" : JsonSerializer.Serialize(obj, _options);
+
+    public override object? Deserialize(string json, Type targetType) =>
+        string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize(json, targetType, _options);
+}
+
+// 全局替换（建议应用启动时执行一次）
+JsonSerializerBase.Current = new StringEnumJsonSerializer();
+```
+
+**要点**：
+
+- 注册 `JsonStringEnumConverter` 后，**反序列化同时支持成员名字符串与数字**（`["Active"]` 与 `[1]` 均可，名字匹配默认大小写不敏感）
+- **序列化方向输出会从数字变为成员名**（`List<Status>` → `["Active","Inactive"]`）——下游消费方若依赖数字形式须注意兼容
+- `IsFromJson`/`.FromJson()` 反序列化失败时，报错消息随文附带底层原因；目标类型含枚举时还会附带 `JsonStringEnumConverter` 配置提示，便于定位本项配置
+
 > **相关 API**：`JsonConverter`——引擎侧 JSON 互转辅助类（表达式树 Lambda 与源生成代码经它完成对象 ↔ JSON 字符串转换，内部转发 `JsonSerializerBase.Current`；替换 Current 即替换其底层序列化实现）（源码锚：JsonConverter.cs:8）。
+
+---
+
+### 2.4 回退常量（[MapDefault]）
+
+源属性值为 `null` 时把目标属性写成编译期常量；源值非 `null` 时照常赋源值（含类型转换）。
+
+```csharp
+public class UserEntity
+{
+    public int? Age { get; set; }        // null = 未填
+    public string? Nick { get; set; }
+}
+
+[MapFrom(typeof(UserEntity))]
+public class UserDto
+{
+    [MapDefault(18)]
+    public int Age { get; set; }
+
+    [MapDefault("匿名")]
+    public string Nick { get; set; } = "";
+
+    [MapDefault("未知", EmptyAsNull = true)]   // 空串也回退（仅 string 目标）
+    public string Remark { get; set; } = "";
+}
+```
+
+**行为规则**：
+
+| 判据 | 结论 |
+|------|------|
+| 什么算「缺失」 | 只认 `null`。空串**不**算缺失——空串是合法值，照原样赋 `""` |
+| 要空串也回退 | 命名属性 `EmptyAsNull = true`，且**仅 `string` 目标**可用；其他类型报 `NCMAP055`（Error，编译期拦截） |
+| 与变换叠加的次序 | 先变换（`[Convert]`/`[MapFormat]`/`[Mask]`/`IsFromJson`）、**结果为 null 才回退**；`[MapWhen]` 守卫在外层——条件假时整个属性不赋值，Default 亦不生效 |
+| 与 `[MapIgnore]` 冲突 | `[MapIgnore]` 优先级最高：同标时 Default 不执行（属性完全不被赋值）并报 `NCMAP051` Info；`OverrideIgnore` **不**免除该否决（但可豁免全局忽略清单） |
+| 方向 | 仅正向（Entity→DTO）。反向按常规类型转换写回、不回填默认值（回填会让「显式清空为 null」不可能），报 `NCMAP054` Warning |
+| 深拷贝 | `Mapper.DeepCopy` 拷贝原样、不消费 Default |
+| 类型档 | 基元 / `string` / 枚举 / `null` 四档可直接表达；`decimal` / `Guid` / `DateTime` 无编译期常量形态（`[MapDefault(1.5)]` 装箱为 `double`，对 `decimal` 归一失败 → `NCMAP050`）→ 改用 Fluent `.Default(...)` 或 `[Convert]` |
+| ORM 投影 | **不**强制降级——主 AsDto 路径翻译为 SQL `CASE WHEN src IS NOT NULL THEN src ELSE 常量 END`（`EmptyAsNull` 形态追加 `AND src <> ''`） |
+
+**无锚不消费**：本特性标注在其所在类标 `[MapFrom]`（或经 Fluent 声明为映射目标）时生效；所在类无锚时标注不消费，由 `NCMAP019` 编译期拦截（与其他属性级映射特性同口径）。
+
+对应 Fluent 形态 `.Default(...)` 见 [Fluent 基础 §Default](Zh-Fluent-Basics)；两通道类型档差异的完整表见 [双通道架构原理 §6.1](Zh-Explanation-DualChannel)。
+
+可运行示例（`dotnet run --scenario 110` 实跑验证）：
+
+```csharp
+public static void Configure(FluentMappingConfig cfg)
+{
+    cfg.For<DfUserEntity, DfUserDto>()
+       .Member(d => d.Age).Default(18)
+       .Member(d => d.Nick).Default("匿名")
+       .Member(d => d.Level).Default(DfLevel.Normal);
+}
+```
+
+---
 
 ---
 
