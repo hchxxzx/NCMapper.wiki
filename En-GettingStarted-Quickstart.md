@@ -48,6 +48,8 @@ public static UserDto SimpleNameMatch(UserEntity src)
 
 **No manual registration is required** after declaring the configuration class: the source generator scans the body of the `Configure` method at compile time to generate mapping code, which is automatically registered into `Mapper` via a module initializer.
 
+> **Compose (multi-source composition)**: When a DTO needs to be composed from multiple entities, both channels support equivalent declarations — on the attribute side, annotate the DTO with `[MapFrom(typeof(PrimarySource))]` to declare the primary source and mark secondary-source fields with `[MapProperty(typeof(SecondarySource), ...)]`; on the Fluent side, use `FromSource` cross-source declarations (shorthand / grouping blocks). The same functionality is achievable through either channel; see [Compose Multi-Source Composition](En-Compose-Compose) for details.
+
 When automatic name-based matching is insufficient, append terminal methods to the `For(...)` chain (e.g., for renaming, ignoring, masking, custom conversions, or conditional guards). The full list of terminal methods is available in [Fluent Entry Point](En-Fluent-Basics). Below is a complete chained example (`Map` for renaming + nested path + `Ignore` + `Mask` for obfuscation + `AfterMapping` for post-processing):
 
 ```csharp

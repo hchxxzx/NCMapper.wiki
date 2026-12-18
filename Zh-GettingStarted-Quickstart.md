@@ -47,6 +47,8 @@ public static UserDto SimpleNameMatch(UserEntity src)
 
 配置类声明后**无需手动注册**：源生成器在编译期扫描 Configure 方法体生成映射代码，并经模块初始化器自动注册进 `Mapper`。
 
+> **Compose 多源合成**：需要从一个 DTO 由多个实体合成时，两条通道都支持等价写法——特性侧给 DTO 标 `[MapFrom(typeof(主源))]` 声明主源、副源字段标 `[MapProperty(typeof(副源), ...)]`；Fluent 侧用 `FromSource` 跨源声明（速记/分组块）。同一功能都可达到，详见 [Compose 多源合成](Zh-Compose-Compose)。
+
 同名自动匹配不够用时，在 `For(...)` 链上追加终端方法（异名映射、忽略、脱敏、自定义转换、条件守卫等），完整终端表见 [Fluent 入口](Zh-Fluent-Basics)。下面是链式连写的完整形态（异名 `Map` + 嵌套路径 + `Ignore` + `Mask` 脱敏 + `AfterMapping` 汇总）：
 
 ```csharp

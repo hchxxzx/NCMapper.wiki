@@ -36,7 +36,7 @@ public static List<MapValidationResult> ValidateAll()
 
 **要点**：
 
-- `Validate()` 扫描当前 AppDomain 所有程序集中标注了 `[MapFrom]` 的类型对
+- `Validate()` 扫描当前 AppDomain 所有程序集中已声明的映射类型对（`[MapFrom]` 与 Fluent 两通道）
 - `Validate(params Assembly[])` 限定扫描范围
 - 结果按级别分类：OK / Warning / Error
 - `ValidateOrThrow()` 在有 Error 级别结果时抛 `MapConfigurationException`

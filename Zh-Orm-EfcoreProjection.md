@@ -165,6 +165,8 @@ public static List<DemoOrderDto> NestedCrossTable<TContext>(TContext db)
         .ToList<DemoOrderDto>();
 ```
 
+> **`AsDto` 的适用范围与「3 表上限」**：`AsDto` 是 FreeSql / EF Core 两个扩展包共用的终端算子，但入口形态不同——EF Core 的 `AsDto` 是单源入口（`IQueryable<TSource>`），跨表取数靠上面的导航属性自动 Include 完成（一条 SQL 可跨多张表；嵌套投影深度上限 EF Core 8 层，见[限制篇](Zh-Explanation-Limitations)）。「3 表上限」只存在于 FreeSql 的多表 Compose 入口（`Select<T1,T2,T3>().AsDto()`），与 EF Core 的 `AsDto` 无关（见 [FreeSql 投影（二）：多表查询](Zh-Orm-FreesqlMultiTable)）。
+
 ### 关闭自动 Include
 
 ```csharp

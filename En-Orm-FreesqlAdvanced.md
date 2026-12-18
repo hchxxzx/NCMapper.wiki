@@ -325,7 +325,7 @@ public class CategoryDto
 
 ## Compose Multi-Source Projection (Two-Table / Three-Table `AsDto`)
 
-In FreeSql multi-table JOIN scenarios, NCMapper provides `NCMapperFreeSqlComposeExtensions.AsDto<T1, T2>()` and `AsDto<T1, T2, T3>()`, which map results from `ISelect<(T1, T2)>` or `ISelect<(T1, T2, T3)>` queries into merged DTOs. After calling `AsDto()`, you obtain a `FreeSqlComposeDtoSelector<T1, T2>` (or `FreeSqlComposeDtoSelector3<T1, T2, T3>` for three tables), offering the same family of terminal methods as single-table projection (8 variants total: `List`, `First`, etc.).
+In FreeSql multi-table JOIN scenarios, NCMapper provides `NCMapperFreeSqlComposeExtensions.AsDto<T1, T2>()` and `AsDto<T1, T2, T3>()`, which map results from `ISelect<(T1, T2)>` or `ISelect<(T1, T2, T3)>` queries into merged DTOs. After calling `AsDto()`, you obtain a `FreeSqlComposeDtoSelector<T1, T2>` (or `FreeSqlComposeDtoSelector3<T1, T2, T3>` for three tables), offering the same family of terminal methods as single-table projection (8 variants total: `List`, `First`, etc.). The entry is currently capped at three tables; see [Multi-Table Queries](En-Orm-FreesqlMultiTable) for the rationale and the paths available beyond three tables.
 
 ```csharp
 public static List<WikiOrderCustomerDto> MultiTableTwoWay(IFreeSql fsql)

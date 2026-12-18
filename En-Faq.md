@@ -48,7 +48,7 @@ Both paths coexist seamlessly: types annotated with `[MapFrom]` use the source g
   - Acyclic graphs → fast-path with zero cycle detection (~401 ns).
   - Cyclic/Unknown graphs → delegates to base-class full-cycle detection (supports arbitrary cycle lengths).
 - Use `ExpressionTreeDeepCopyProvider` (~409 ns) if your object graph must **preserve DAG shared references** (i.e., multiple references to the same source instance must map to the same destination instance).
-- If the type is annotated with `[MapFrom]`, the source generator path activates automatically (~179 ns — fastest option).
+- If the type carries a mapping declaration (`[MapFrom]` or Fluent), the source generator path activates automatically (~179 ns — fastest option).
 
 All timings above were measured on `net10.0` under Linux. Actual values vary significantly across hardware and OS.
 
@@ -79,6 +79,10 @@ The source generator path emits fixed-depth code at compile time and has *no* re
 For performance-sensitive scenarios, prefer `MapList`. For LINQ chaining (e.g., `Where`, `OrderBy`), use the generated extension method `src.MapToXxxDtoList()`.
 
 ### Comparison & Selection Guidance
+
+**Q: Are the Fluent channel and the Attribute channel equivalent?**
+
+The core functionality is synchronized: declarations from both channels are uniformly translated at compile time into the same internal mapping snapshot (`MappingSnapshot`), and generated code recognizes only the snapshot, not which channel a declaration came from. Both channels generate completely identical mapping methods for the same type pair, with zero runtime behavioral difference. This synchronization is enforced by equivalence-pair gates: if one side's materialization logic changes without the other side being updated, CI equivalence tests fail. Channel differences are limited to explicitly marked items (see [Fluent vs. Attribute API Comparison](https://github.com/hchxxzx/NCMapper/blob/main/docs/en-US/reference/api-comparison.md) and [Dual-Channel Architecture](En-Explanation-DualChannel) §6); apart from marked differences, the two channels are capability-equivalent. Multi-source composition (Compose) is supported by both channels: attribute side `[MapFrom]` + `[MapProperty]`, Fluent side `FromSource` cross-source declarations.
 
 **Q: What are the core differences between NCMapper and AutoMapper?**
 

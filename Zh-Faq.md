@@ -21,7 +21,7 @@
 
 **Q：DeepCopy 该用哪个策略？**
 
-默认 `FastDeepCopyProvider` 适合绝大多数场景（三值分类条件分发：Acyclic 零检测快路径 ~401ns；Cyclic/Unknown 转发基类完整检测，任意环长）。如果对象图需要**保持 DAG 共享引用**（同一源实例被多处引用，拷贝后仍共享同一实例），切换为 `ExpressionTreeDeepCopyProvider`（~409ns，含完整循环引用检测 + DAG 共享保持）。如果类型已标注 `[MapFrom]`，源生成器路径自动生效（~179ns，最快）。以上均为 net10.0 Linux 实测口径，不同机器实测数值差异较大。注意：record 类型若属性图存在循环引用或静态不可解析边（object/dynamic/接口/virtual 引用属性），源生成器会编译期自动检测并回退到运行时 Provider（发出 NCMAP012，详见[限制与注意事项](Zh-Explanation-Limitations)），用户无需手工切换。
+默认 `FastDeepCopyProvider` 适合绝大多数场景（三值分类条件分发：Acyclic 零检测快路径 ~401ns；Cyclic/Unknown 转发基类完整检测，任意环长）。如果对象图需要**保持 DAG 共享引用**（同一源实例被多处引用，拷贝后仍共享同一实例），切换为 `ExpressionTreeDeepCopyProvider`（~409ns，含完整循环引用检测 + DAG 共享保持）。如果类型已带映射声明（`[MapFrom]` 或 Fluent），源生成器路径自动生效（~179ns，最快）。以上均为 net10.0 Linux 实测口径，不同机器实测数值差异较大。注意：record 类型若属性图存在循环引用或静态不可解析边（object/dynamic/接口/virtual 引用属性），源生成器会编译期自动检测并回退到运行时 Provider（发出 NCMAP012，详见[限制与注意事项](Zh-Explanation-Limitations)），用户无需手工切换。
 
 **Q：`Mapper.Map` 和扩展方法 `MapToXxx()` 有什么区别？**
 
@@ -36,6 +36,10 @@ NCMapper 运行时引擎使用 ThreadStatic 递归深度计数器（默认 64 �
 `Mapper.MapList<S,T>(list)` 内部使用内联 for 循环逐元素调用 Core 映射，无逐元素委托查找开销，且对 null 集合返回 null（而非空集合）。手动 `list.Select(x => Mapper.Map<S,T>(x)).ToList()` 每个元素都经过泛型缓存查找。性能敏感场景推荐 `MapList`；需要 LINQ 链式操作（Where、OrderBy）时可用扩展方法 `src.MapToXxxDtoList()`。
 
 ### 对比与选型
+
+**Q：Fluent 通道与 Attribute 通道等价吗？**
+
+主体功能同步：两条通道的声明在编译期被统一翻译成同一份内部映射清单（`MappingSnapshot`），生成代码只认清单、不认声明来自哪条通道，为同一类型对生成完全相同的映射方法，运行时行为零差异。该同步由等价对门禁强制保证——一侧物化逻辑变更而未同步另一侧时，CI 等价对测试失败。通道差异仅限明确标明项（见[双 API 面对照](https://github.com/hchxxzx/NCMapper/blob/main/docs/zh-CN/reference/api-comparison.md)与[双通道架构](Zh-Explanation-DualChannel) §6），除标明差异外两通道能力等价。多源合成（Compose）两条通道都支持：特性侧 `[MapFrom]` + `[MapProperty]`，Fluent 侧 `FromSource` 跨源声明。
 
 **Q：NCMapper 与 AutoMapper 的核心差异？**
 

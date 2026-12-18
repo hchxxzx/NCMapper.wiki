@@ -166,6 +166,8 @@ public static List<DemoOrderDto> NestedCrossTable<TContext>(TContext db)
         .ToList<DemoOrderDto>();
 ```
 
+> **Scope of `AsDto` and the "three-table limit"**: `AsDto` is a terminal operator shared by both the FreeSql and EF Core extensions, but the entry shapes differ — EF Core's `AsDto` is a single-source entry (`IQueryable<TSource>`), and cross-table retrieval is handled by the automatic navigation `Include` above (a single SQL can span multiple tables; the nested projection depth limit is 8 levels for EF Core, see [Limitations](En-Explanation-Limitations)). The "three-table limit" exists only at FreeSql's multi-table Compose entry (`Select<T1,T2,T3>().AsDto()`) and does not apply to EF Core's `AsDto` (see [FreeSql Projection (II): Multi-Table Queries](En-Orm-FreesqlMultiTable)).
+
 ### Disabling Automatic Include
 
 ```csharp

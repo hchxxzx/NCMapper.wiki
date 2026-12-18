@@ -60,6 +60,8 @@ var dtos = fsql.Select<OrderEntity, CustomerEntity, ProductEntity>()
     .ToList<OrderFullDto>();
 ```
 
+> The multi-table `AsDto` entry is currently capped at three tables — no SQL-side projection for four or more tables (JOINs beyond three tables can degrade query performance). For the two public paths beyond three tables (FreeSql native query + `Mapper.Compose` two-step composition / single-table navigation-nested projection), see [FreeSql Projection (II): Multi-Table Queries](En-Orm-FreesqlMultiTable).
+
 By default, mapping proceeds via the **projection expression path**, where FreeSql translates the multi-table field mapping directly into SQL (e.g., `ISelect<T1,T2>.ToList(expr)`). A fallback occurs only when navigation properties cannot be translated to SQL: the query first retrieves `Tuple<T1, T2>` entities, then maps them in-memory using `Mapper.Compose<TTarget>(item1, item2)`.
 
 #### Paginated Queries
@@ -109,7 +111,7 @@ public static List<UserDto> ToChunkDto(IFreeSql fsql)
 
 #### Supported Query Patterns and Boundaries
 
-`AsDto()` fundamentally performs **entity-to-DTO property-name mapping**: NCMapper generates an `Expression<Func<TSource, TTarget>>` projection expression based on `[MapFrom]` / `[MapProperty]` declarations, which FreeSql then translates into a SQL `SELECT`. Therefore, any FreeSql query chain that ultimately returns a full entity via `ISelect<TSource>` can freely compose before `.AsDto()`.
+`AsDto()` fundamentally performs **entity-to-DTO property-name mapping**: NCMapper generates an `Expression<Func<TSource, TTarget>>` projection expression based on mapping declarations (attribute-side `[MapFrom]` / `[MapProperty]`; Fluent-channel declarations are equally supported—see the Fluent DTO support section in [freesql-single-table](En-Orm-FreesqlSingleTable)), which FreeSql then translates into a SQL `SELECT`. Therefore, any FreeSql query chain that ultimately returns a full entity via `ISelect<TSource>` can freely compose before `.AsDto()`.
 
 **Compatible Query Patterns** (arbitrary chaining before `AsDto()`):
 
