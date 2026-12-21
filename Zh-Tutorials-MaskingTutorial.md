@@ -135,15 +135,15 @@ public static void BuiltinNineDemo()
 {
     var samples = new (string Name, IMask Impl, string Raw)[]
     {
-        ("MaskPhone",        new NCMapper.MaskPhone(),        "13812345678"),
-        ("MaskIdCard",       new NCMapper.MaskIdCard(),       "110101199001011234"),
-        ("MaskBankCard",     new NCMapper.MaskBankCard(),     "6222020200112233"),
-        ("MaskEmail",        new NCMapper.MaskEmail(),        "user@example.com"),
-        ("MaskChineseName",  new NCMapper.MaskChineseName(),  "张三丰"),
-        ("MaskAddress",      new NCMapper.MaskAddress(),      "北京市海淀区中关村大街1号"),
-        ("MaskIp",           new NCMapper.MaskIp(),           "192.168.10.23"),
-        ("MaskLicensePlate", new NCMapper.MaskLicensePlate(), "京A12345"),
-        ("MaskLandline",     new NCMapper.MaskLandline(),     "010-66886688"),
+    ("MaskPhone",        new NCMapper.MaskPhone(),        "13812345678"),
+    ("MaskIdCard",       new NCMapper.MaskIdCard(),       "110101199001011234"),
+    ("MaskBankCard",     new NCMapper.MaskBankCard(),     "6222020200112233"),
+    ("MaskEmail",        new NCMapper.MaskEmail(),        "user@example.com"),
+    ("MaskChineseName",  new NCMapper.MaskChineseName(),  "张三丰"),
+    ("MaskAddress",      new NCMapper.MaskAddress(),      "北京市海淀区中关村大街1号"),
+    ("MaskIp",           new NCMapper.MaskIp(),           "192.168.10.23"),
+    ("MaskLicensePlate", new NCMapper.MaskLicensePlate(), "京A12345"),
+    ("MaskLandline",     new NCMapper.MaskLandline(),     "010-66886688"),
     };
 
     // Anonymous type instead of ValueTuple: OutputHelper.Dump goes through System.Text.Json serialization,

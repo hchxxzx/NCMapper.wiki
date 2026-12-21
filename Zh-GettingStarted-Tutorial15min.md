@@ -426,79 +426,79 @@ public static string? DiagnoseError()
     // ===== Scenario registration entry =====
     public static void Run()
     {
-    var results = ValidationScenarios.ValidateAll();
-    OutputHelper.Dump("602-validate-all", $"Count: {results.Count}", results.Select(r => new { r.Level, r.Message }).ToList());
-    // hardening (expected-value source: "scan all type pairs annotated with [MapFrom]" semantics)
-    if (results.Count <= 0 || !results.Any(r => r.TargetType == typeof(UserDto)))
-        OutputHelper.Error($"602-validate-all: Validate() should scan [MapFrom] pairs including UserEntity→UserDto (actual: {results.Count} results)");
+        var results = ValidationScenarios.ValidateAll();
+        OutputHelper.Dump("602-validate-all", $"Count: {results.Count}", results.Select(r => new { r.Level, r.Message }).ToList());
+        // hardening (expected-value source: "scan all type pairs annotated with [MapFrom]" semantics)
+        if (results.Count <= 0 || !results.Any(r => r.TargetType == typeof(UserDto)))
+            OutputHelper.Error($"602-validate-all: Validate() should scan [MapFrom] pairs including UserEntity→UserDto (actual: {results.Count} results)");
 
-    var single = ValidationScenarios.ValidateMapping();
-    OutputHelper.Dump("602-validate-single", "UserEntity→UserDto", new { single.Level, single.Message });
-    // hardening (source: MapValidationResult field contract -- MappedCount/TotalCount structural consistency)
-    if (single.MappedCount <= 0 || single.TotalCount < single.MappedCount)
-        OutputHelper.Error($"602-validate-single: UserEntity→UserDto should map ≥1 property with TotalCount ≥ MappedCount (actual: {single.MappedCount}/{single.TotalCount})");
+        var single = ValidationScenarios.ValidateMapping();
+        OutputHelper.Dump("602-validate-single", "UserEntity→UserDto", new { single.Level, single.Message });
+        // hardening (source: MapValidationResult field contract -- MappedCount/TotalCount structural consistency)
+        if (single.MappedCount <= 0 || single.TotalCount < single.MappedCount)
+            OutputHelper.Error($"602-validate-single: UserEntity→UserDto should map ≥1 property with TotalCount ≥ MappedCount (actual: {single.MappedCount}/{single.TotalCount})");
 
-    var validateThrow = ValidationScenarios.ValidateOrThrowDemo();
-    OutputHelper.DumpExpectedFailure("602-validate-or-throw", "ValidateOrThrow", validateThrow ?? "PASS");
-    // hardening (source: "throw MapConfigurationException when Error-level results exist" -- must throw when the assembly contains an Error-level pair)
-    if (validateThrow == null || !validateThrow.Contains("Exception"))
-        OutputHelper.Error($"602-validate-or-throw: Error-level results should throw a NCMapper exception (actual: {validateThrow ?? "no exception"})");
+        var validateThrow = ValidationScenarios.ValidateOrThrowDemo();
+        OutputHelper.DumpExpectedFailure("602-validate-or-throw", "ValidateOrThrow", validateThrow ?? "PASS");
+        // hardening (source: "throw MapConfigurationException when Error-level results exist" -- must throw when the assembly contains an Error-level pair)
+        if (validateThrow == null || !validateThrow.Contains("Exception"))
+            OutputHelper.Error($"602-validate-or-throw: Error-level results should throw a NCMapper exception (actual: {validateThrow ?? "no exception"})");
 
-    var assemblyResults = ValidationScenarios.ValidateAssembly();
-    OutputHelper.Dump("602-validate-assembly", $"Assembly results: {assemblyResults.Count}", "");
-    // hardening (expected-value source: Validate(assembly) assembly-specific overload -- results include type pairs inside that assembly)
-    if (!assemblyResults.Any(r => r.TargetType == typeof(UserDto)))
-        OutputHelper.Error("602-validate-assembly: assembly-scoped Validate should include UserEntity→UserDto pair");
+        var assemblyResults = ValidationScenarios.ValidateAssembly();
+        OutputHelper.Dump("602-validate-assembly", $"Assembly results: {assemblyResults.Count}", "");
+        // hardening (expected-value source: Validate(assembly) assembly-specific overload -- results include type pairs inside that assembly)
+        if (!assemblyResults.Any(r => r.TargetType == typeof(UserDto)))
+            OutputHelper.Error("602-validate-assembly: assembly-scoped Validate should include UserEntity→UserDto pair");
 
-    var nullResult = ValidationScenarios.MapNullSource();
-    OutputHelper.Dump("602-map-null", "Map(null)", nullResult == null ? "null ✓" : "unexpected");
-    // hardening (expected-value source: NCMapper null semantics "what comes in goes out unchanged" -- mapping a null source returns null)
-    if (nullResult != null)
-        OutputHelper.Error("602-map-null: Map(null) should return null (null passes through)");
+        var nullResult = ValidationScenarios.MapNullSource();
+        OutputHelper.Dump("602-map-null", "Map(null)", nullResult == null ? "null ✓" : "unexpected");
+        // hardening (expected-value source: NCMapper null semantics "what comes in goes out unchanged" -- mapping a null source returns null)
+        if (nullResult != null)
+            OutputHelper.Error("602-map-null: Map(null) should return null (null passes through)");
 
-    var src = new UserEntity { Id = 1, Name = "Trace", Age = 25, Email = "trace@test.com" };
-    var traceLines = ValidationScenarios.TraceToWriter(src);
-    OutputHelper.Dump("602-trace-writer", $"StringWriter lines", traceLines);
-    // hardening (expected-value source: Trace output-channel contract -- StringWriter captures at least 1 line)
-    if (traceLines < 1)
-        OutputHelper.Error($"602-trace-writer: Trace output should capture at least 1 line (actual: {traceLines})");
+        var src = new UserEntity { Id = 1, Name = "Trace", Age = 25, Email = "trace@test.com" };
+        var traceLines = ValidationScenarios.TraceToWriter(src);
+        OutputHelper.Dump("602-trace-writer", $"StringWriter lines", traceLines);
+        // hardening (expected-value source: Trace output-channel contract -- StringWriter captures at least 1 line)
+        if (traceLines < 1)
+            OutputHelper.Error($"602-trace-writer: Trace output should capture at least 1 line (actual: {traceLines})");
 
-    var logCount = ValidationScenarios.TraceLogCallback(src);
-    OutputHelper.Dump("602-trace-logcallback", $"LogCallback messages", logCount);
-    // hardening (expected-value source: LogCallback integration contract)
-    if (logCount < 1)
-        OutputHelper.Error($"602-trace-logcallback: LogCallback should capture at least 1 message (actual: {logCount})");
+        var logCount = ValidationScenarios.TraceLogCallback(src);
+        OutputHelper.Dump("602-trace-logcallback", $"LogCallback messages", logCount);
+        // hardening (expected-value source: LogCallback integration contract)
+        if (logCount < 1)
+            OutputHelper.Error($"602-trace-logcallback: LogCallback should capture at least 1 message (actual: {logCount})");
 
-    var traced = ValidationScenarios.TraceMapping(src);
-    OutputHelper.Dump("602-trace-mapping", src, traced);
-    // hardening (structural: the Trace switch does not affect mapping results -- output fields stay complete)
-    if (traced.Name != "Trace" || traced.Email != "trace@test.com")
-        OutputHelper.Error($"602-trace-mapping: tracing should not alter mapping output (actual: {traced.Name}/{traced.Email})");
+        var traced = ValidationScenarios.TraceMapping(src);
+        OutputHelper.Dump("602-trace-mapping", src, traced);
+        // hardening (structural: the Trace switch does not affect mapping results -- output fields stay complete)
+        if (traced.Name != "Trace" || traced.Email != "trace@test.com")
+            OutputHelper.Error($"602-trace-mapping: tracing should not alter mapping output (actual: {traced.Name}/{traced.Email})");
 
-    var errorDiag = ValidationScenarios.DiagnoseError();
-    OutputHelper.Dump("602-error-diagnostics", "int→string built-in conversion (no exception path)", errorDiag ?? "no exception (converted)");
-    // hardening (measured correction: int->string goes through the built-in conversion without throwing -- the original DumpExpectedFailure label vs. the actual behavior
-    // contradiction was adjudicated into a compatible-conversion demo (boss approved option B); the MapException runtime-trigger demo is carried by f9 empty-string enumeration / depth-limit overflow)
-    if (errorDiag != null && !errorDiag.Contains("Exception"))
-        OutputHelper.Error($"602-error-diagnostics: thrown exception should be a NCMapper exception type (actual: {errorDiag})");
+        var errorDiag = ValidationScenarios.DiagnoseError();
+        OutputHelper.Dump("602-error-diagnostics", "int→string built-in conversion (no exception path)", errorDiag ?? "no exception (converted)");
+        // hardening (measured correction: int->string goes through the built-in conversion without throwing -- the original DumpExpectedFailure label vs. the actual behavior
+        // contradiction was adjudicated into a compatible-conversion demo (boss approved option B); the MapException runtime-trigger demo is carried by f9 empty-string enumeration / depth-limit overflow)
+        if (errorDiag != null && !errorDiag.Contains("Exception"))
+            OutputHelper.Error($"602-error-diagnostics: thrown exception should be a NCMapper exception type (actual: {errorDiag})");
 
-    // supplemental demo (ValidationEnabled switch dual-state; expected-value source: ValidationEnabled contract -- when !ValidationEnabled
-    // Validate() always returns an empty list; after restoring true it is non-empty -- the [MapFrom] pairs sharing the same source as 602-validate-all do exist)
-    var (offCount, onCount) = ValidationScenarios.ToggleValidationSwitch();
-    OutputHelper.Dump("602-validation-toggle", $"Off={offCount}, Restored={onCount}", "");
-    if (offCount != 0 || onCount <= 0)
-        OutputHelper.Error($"602-validation-toggle: ValidationEnabled=false should yield 0 results, restored should be >0 (actual: {offCount}/{onCount})");
+        // supplemental demo (ValidationEnabled switch dual-state; expected-value source: ValidationEnabled contract -- when !ValidationEnabled
+        // Validate() always returns an empty list; after restoring true it is non-empty -- the [MapFrom] pairs sharing the same source as 602-validate-all do exist)
+        var (offCount, onCount) = ValidationScenarios.ToggleValidationSwitch();
+        OutputHelper.Dump("602-validation-toggle", $"Off={offCount}, Restored={onCount}", "");
+        if (offCount != 0 || onCount <= 0)
+            OutputHelper.Error($"602-validation-toggle: ValidationEnabled=false should yield 0 results, restored should be >0 (actual: {offCount}/{onCount})");
 
-    // supplemental demo (PrintReport overload dual-state; expected-value source: MapValidator showOk parameter contract -- showOk=false skips the OK row
-    // (report rows contain TargetType.Name while title/statistics rows contain no type name; "UserDto" is not a substring of "UserEntity"/"BadDto", so no collision);
-    // :388 titles in both languages contain NCMapper (ErrorMessages.cs:945-948); :406 tail is a hardcoded separator line of 42 "=" characters)
-    var (reportFiltered, reportFull) = ValidationScenarios.PrintReportToWriters();
-    OutputHelper.Dump("602-print-report", $"Filtered lines: {reportFiltered.Split('\n').Length}, Full lines: {reportFull.Split('\n').Length}", "");
-    if (!reportFiltered.Contains("BadDto") || reportFiltered.Contains("UserDto"))
-        OutputHelper.Error("602-print-report: default showOk=false should drop the OK row (UserDto) and keep the Warn row (BadDto)");
-    if (!reportFull.Contains("UserDto") || !reportFull.Contains("NCMapper")
-        || !reportFull.Contains("=========================================="))
-        OutputHelper.Error("602-print-report: showOk=true should print all rows with title and 42-equals trailing separator");
+        // supplemental demo (PrintReport overload dual-state; expected-value source: MapValidator showOk parameter contract -- showOk=false skips the OK row
+        // (report rows contain TargetType.Name while title/statistics rows contain no type name; "UserDto" is not a substring of "UserEntity"/"BadDto", so no collision);
+        // :388 titles in both languages contain NCMapper (ErrorMessages.cs:945-948); :406 tail is a hardcoded separator line of 42 "=" characters)
+        var (reportFiltered, reportFull) = ValidationScenarios.PrintReportToWriters();
+        OutputHelper.Dump("602-print-report", $"Filtered lines: {reportFiltered.Split('\n').Length}, Full lines: {reportFull.Split('\n').Length}", "");
+        if (!reportFiltered.Contains("BadDto") || reportFiltered.Contains("UserDto"))
+            OutputHelper.Error("602-print-report: default showOk=false should drop the OK row (UserDto) and keep the Warn row (BadDto)");
+        if (!reportFull.Contains("UserDto") || !reportFull.Contains("NCMapper")
+            || !reportFull.Contains("=========================================="))
+            OutputHelper.Error("602-print-report: showOk=true should print all rows with title and 42-equals trailing separator");
     }
 }
 ```
@@ -647,79 +647,79 @@ public static string? DiagnoseError()
     // ===== Scenario registration entry =====
     public static void Run()
     {
-    var results = ValidationScenarios.ValidateAll();
-    OutputHelper.Dump("602-validate-all", $"Count: {results.Count}", results.Select(r => new { r.Level, r.Message }).ToList());
-    // hardening (expected-value source: "scan all type pairs annotated with [MapFrom]" semantics)
-    if (results.Count <= 0 || !results.Any(r => r.TargetType == typeof(UserDto)))
-        OutputHelper.Error($"602-validate-all: Validate() should scan [MapFrom] pairs including UserEntity→UserDto (actual: {results.Count} results)");
+        var results = ValidationScenarios.ValidateAll();
+        OutputHelper.Dump("602-validate-all", $"Count: {results.Count}", results.Select(r => new { r.Level, r.Message }).ToList());
+        // hardening (expected-value source: "scan all type pairs annotated with [MapFrom]" semantics)
+        if (results.Count <= 0 || !results.Any(r => r.TargetType == typeof(UserDto)))
+            OutputHelper.Error($"602-validate-all: Validate() should scan [MapFrom] pairs including UserEntity→UserDto (actual: {results.Count} results)");
 
-    var single = ValidationScenarios.ValidateMapping();
-    OutputHelper.Dump("602-validate-single", "UserEntity→UserDto", new { single.Level, single.Message });
-    // hardening (source: MapValidationResult field contract -- MappedCount/TotalCount structural consistency)
-    if (single.MappedCount <= 0 || single.TotalCount < single.MappedCount)
-        OutputHelper.Error($"602-validate-single: UserEntity→UserDto should map ≥1 property with TotalCount ≥ MappedCount (actual: {single.MappedCount}/{single.TotalCount})");
+        var single = ValidationScenarios.ValidateMapping();
+        OutputHelper.Dump("602-validate-single", "UserEntity→UserDto", new { single.Level, single.Message });
+        // hardening (source: MapValidationResult field contract -- MappedCount/TotalCount structural consistency)
+        if (single.MappedCount <= 0 || single.TotalCount < single.MappedCount)
+            OutputHelper.Error($"602-validate-single: UserEntity→UserDto should map ≥1 property with TotalCount ≥ MappedCount (actual: {single.MappedCount}/{single.TotalCount})");
 
-    var validateThrow = ValidationScenarios.ValidateOrThrowDemo();
-    OutputHelper.DumpExpectedFailure("602-validate-or-throw", "ValidateOrThrow", validateThrow ?? "PASS");
-    // hardening (source: "throw MapConfigurationException when Error-level results exist" -- must throw when the assembly contains an Error-level pair)
-    if (validateThrow == null || !validateThrow.Contains("Exception"))
-        OutputHelper.Error($"602-validate-or-throw: Error-level results should throw a NCMapper exception (actual: {validateThrow ?? "no exception"})");
+        var validateThrow = ValidationScenarios.ValidateOrThrowDemo();
+        OutputHelper.DumpExpectedFailure("602-validate-or-throw", "ValidateOrThrow", validateThrow ?? "PASS");
+        // hardening (source: "throw MapConfigurationException when Error-level results exist" -- must throw when the assembly contains an Error-level pair)
+        if (validateThrow == null || !validateThrow.Contains("Exception"))
+            OutputHelper.Error($"602-validate-or-throw: Error-level results should throw a NCMapper exception (actual: {validateThrow ?? "no exception"})");
 
-    var assemblyResults = ValidationScenarios.ValidateAssembly();
-    OutputHelper.Dump("602-validate-assembly", $"Assembly results: {assemblyResults.Count}", "");
-    // hardening (expected-value source: Validate(assembly) assembly-specific overload -- results include type pairs inside that assembly)
-    if (!assemblyResults.Any(r => r.TargetType == typeof(UserDto)))
-        OutputHelper.Error("602-validate-assembly: assembly-scoped Validate should include UserEntity→UserDto pair");
+        var assemblyResults = ValidationScenarios.ValidateAssembly();
+        OutputHelper.Dump("602-validate-assembly", $"Assembly results: {assemblyResults.Count}", "");
+        // hardening (expected-value source: Validate(assembly) assembly-specific overload -- results include type pairs inside that assembly)
+        if (!assemblyResults.Any(r => r.TargetType == typeof(UserDto)))
+            OutputHelper.Error("602-validate-assembly: assembly-scoped Validate should include UserEntity→UserDto pair");
 
-    var nullResult = ValidationScenarios.MapNullSource();
-    OutputHelper.Dump("602-map-null", "Map(null)", nullResult == null ? "null ✓" : "unexpected");
-    // hardening (expected-value source: NCMapper null semantics "what comes in goes out unchanged" -- mapping a null source returns null)
-    if (nullResult != null)
-        OutputHelper.Error("602-map-null: Map(null) should return null (null passes through)");
+        var nullResult = ValidationScenarios.MapNullSource();
+        OutputHelper.Dump("602-map-null", "Map(null)", nullResult == null ? "null ✓" : "unexpected");
+        // hardening (expected-value source: NCMapper null semantics "what comes in goes out unchanged" -- mapping a null source returns null)
+        if (nullResult != null)
+            OutputHelper.Error("602-map-null: Map(null) should return null (null passes through)");
 
-    var src = new UserEntity { Id = 1, Name = "Trace", Age = 25, Email = "trace@test.com" };
-    var traceLines = ValidationScenarios.TraceToWriter(src);
-    OutputHelper.Dump("602-trace-writer", $"StringWriter lines", traceLines);
-    // hardening (expected-value source: Trace output-channel contract -- StringWriter captures at least 1 line)
-    if (traceLines < 1)
-        OutputHelper.Error($"602-trace-writer: Trace output should capture at least 1 line (actual: {traceLines})");
+        var src = new UserEntity { Id = 1, Name = "Trace", Age = 25, Email = "trace@test.com" };
+        var traceLines = ValidationScenarios.TraceToWriter(src);
+        OutputHelper.Dump("602-trace-writer", $"StringWriter lines", traceLines);
+        // hardening (expected-value source: Trace output-channel contract -- StringWriter captures at least 1 line)
+        if (traceLines < 1)
+            OutputHelper.Error($"602-trace-writer: Trace output should capture at least 1 line (actual: {traceLines})");
 
-    var logCount = ValidationScenarios.TraceLogCallback(src);
-    OutputHelper.Dump("602-trace-logcallback", $"LogCallback messages", logCount);
-    // hardening (expected-value source: LogCallback integration contract)
-    if (logCount < 1)
-        OutputHelper.Error($"602-trace-logcallback: LogCallback should capture at least 1 message (actual: {logCount})");
+        var logCount = ValidationScenarios.TraceLogCallback(src);
+        OutputHelper.Dump("602-trace-logcallback", $"LogCallback messages", logCount);
+        // hardening (expected-value source: LogCallback integration contract)
+        if (logCount < 1)
+            OutputHelper.Error($"602-trace-logcallback: LogCallback should capture at least 1 message (actual: {logCount})");
 
-    var traced = ValidationScenarios.TraceMapping(src);
-    OutputHelper.Dump("602-trace-mapping", src, traced);
-    // hardening (structural: the Trace switch does not affect mapping results -- output fields stay complete)
-    if (traced.Name != "Trace" || traced.Email != "trace@test.com")
-        OutputHelper.Error($"602-trace-mapping: tracing should not alter mapping output (actual: {traced.Name}/{traced.Email})");
+        var traced = ValidationScenarios.TraceMapping(src);
+        OutputHelper.Dump("602-trace-mapping", src, traced);
+        // hardening (structural: the Trace switch does not affect mapping results -- output fields stay complete)
+        if (traced.Name != "Trace" || traced.Email != "trace@test.com")
+            OutputHelper.Error($"602-trace-mapping: tracing should not alter mapping output (actual: {traced.Name}/{traced.Email})");
 
-    var errorDiag = ValidationScenarios.DiagnoseError();
-    OutputHelper.Dump("602-error-diagnostics", "int→string built-in conversion (no exception path)", errorDiag ?? "no exception (converted)");
-    // hardening (measured correction: int->string goes through the built-in conversion without throwing -- the original DumpExpectedFailure label vs. the actual behavior
-    // contradiction was adjudicated into a compatible-conversion demo (boss approved option B); the MapException runtime-trigger demo is carried by f9 empty-string enumeration / depth-limit overflow)
-    if (errorDiag != null && !errorDiag.Contains("Exception"))
-        OutputHelper.Error($"602-error-diagnostics: thrown exception should be a NCMapper exception type (actual: {errorDiag})");
+        var errorDiag = ValidationScenarios.DiagnoseError();
+        OutputHelper.Dump("602-error-diagnostics", "int→string built-in conversion (no exception path)", errorDiag ?? "no exception (converted)");
+        // hardening (measured correction: int->string goes through the built-in conversion without throwing -- the original DumpExpectedFailure label vs. the actual behavior
+        // contradiction was adjudicated into a compatible-conversion demo (boss approved option B); the MapException runtime-trigger demo is carried by f9 empty-string enumeration / depth-limit overflow)
+        if (errorDiag != null && !errorDiag.Contains("Exception"))
+            OutputHelper.Error($"602-error-diagnostics: thrown exception should be a NCMapper exception type (actual: {errorDiag})");
 
-    // supplemental demo (ValidationEnabled switch dual-state; expected-value source: ValidationEnabled contract -- when !ValidationEnabled
-    // Validate() always returns an empty list; after restoring true it is non-empty -- the [MapFrom] pairs sharing the same source as 602-validate-all do exist)
-    var (offCount, onCount) = ValidationScenarios.ToggleValidationSwitch();
-    OutputHelper.Dump("602-validation-toggle", $"Off={offCount}, Restored={onCount}", "");
-    if (offCount != 0 || onCount <= 0)
-        OutputHelper.Error($"602-validation-toggle: ValidationEnabled=false should yield 0 results, restored should be >0 (actual: {offCount}/{onCount})");
+        // supplemental demo (ValidationEnabled switch dual-state; expected-value source: ValidationEnabled contract -- when !ValidationEnabled
+        // Validate() always returns an empty list; after restoring true it is non-empty -- the [MapFrom] pairs sharing the same source as 602-validate-all do exist)
+        var (offCount, onCount) = ValidationScenarios.ToggleValidationSwitch();
+        OutputHelper.Dump("602-validation-toggle", $"Off={offCount}, Restored={onCount}", "");
+        if (offCount != 0 || onCount <= 0)
+            OutputHelper.Error($"602-validation-toggle: ValidationEnabled=false should yield 0 results, restored should be >0 (actual: {offCount}/{onCount})");
 
-    // supplemental demo (PrintReport overload dual-state; expected-value source: MapValidator showOk parameter contract -- showOk=false skips the OK row
-    // (report rows contain TargetType.Name while title/statistics rows contain no type name; "UserDto" is not a substring of "UserEntity"/"BadDto", so no collision);
-    // :388 titles in both languages contain NCMapper (ErrorMessages.cs:945-948); :406 tail is a hardcoded separator line of 42 "=" characters)
-    var (reportFiltered, reportFull) = ValidationScenarios.PrintReportToWriters();
-    OutputHelper.Dump("602-print-report", $"Filtered lines: {reportFiltered.Split('\n').Length}, Full lines: {reportFull.Split('\n').Length}", "");
-    if (!reportFiltered.Contains("BadDto") || reportFiltered.Contains("UserDto"))
-        OutputHelper.Error("602-print-report: default showOk=false should drop the OK row (UserDto) and keep the Warn row (BadDto)");
-    if (!reportFull.Contains("UserDto") || !reportFull.Contains("NCMapper")
-        || !reportFull.Contains("=========================================="))
-        OutputHelper.Error("602-print-report: showOk=true should print all rows with title and 42-equals trailing separator");
+        // supplemental demo (PrintReport overload dual-state; expected-value source: MapValidator showOk parameter contract -- showOk=false skips the OK row
+        // (report rows contain TargetType.Name while title/statistics rows contain no type name; "UserDto" is not a substring of "UserEntity"/"BadDto", so no collision);
+        // :388 titles in both languages contain NCMapper (ErrorMessages.cs:945-948); :406 tail is a hardcoded separator line of 42 "=" characters)
+        var (reportFiltered, reportFull) = ValidationScenarios.PrintReportToWriters();
+        OutputHelper.Dump("602-print-report", $"Filtered lines: {reportFiltered.Split('\n').Length}, Full lines: {reportFull.Split('\n').Length}", "");
+        if (!reportFiltered.Contains("BadDto") || reportFiltered.Contains("UserDto"))
+            OutputHelper.Error("602-print-report: default showOk=false should drop the OK row (UserDto) and keep the Warn row (BadDto)");
+        if (!reportFull.Contains("UserDto") || !reportFull.Contains("NCMapper")
+            || !reportFull.Contains("=========================================="))
+            OutputHelper.Error("602-print-report: showOk=true should print all rows with title and 42-equals trailing separator");
     }
 }
 ```

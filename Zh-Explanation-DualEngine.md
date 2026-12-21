@@ -52,7 +52,7 @@ NCMapper 的映射声明有两条通道——DTO 类上的 `[MapFrom]` 特性，
 
 每个类型对生成静态映射方法，并通过 `[ModuleInitializer]` 在程序集加载时自动注册委托。生成物包括：
 
-- 类型对级静态映射方法：同名属性直接赋值、`[MapProperty]` 异名映射、`[Convert]` 转换器调用
+- 类型对级静态映射方法：同名属性直接赋值、`[MapProperty]` 异名映射、`[Convert]` 转换器调用；构造器实参按「当前方向有效转换器优先 → 合法隐式引用转换直接赋值 → 类型适配链」取值（见[构造器与类型](https://github.com/hchxxzx/NCMapper/blob/main/docs/zh-CN/explanation/mechanics/constructors-and-types.md)）
 - 扩展方法族：`src.MapToXxxDto()` / `srcs.MapToXxxDtoList()` 等
 - 反向扩展：`dto.MapToXxxEntity()` / `dtos.MapToXxxEntityList()`（DTO → 实体方向，与正向对称）
 
@@ -64,7 +64,7 @@ Fluent 通道的 `FluentMappingConfig` 及其终端方法只是**编译期语法
 
 ### 2.2 表达式树：运行时兜底
 
-`Mapper.Map` 调用时，先查生成器注册的委托缓存；未命中则走表达式树引擎：首次调用时构建 `Expression<Func<TSource, TTarget>>` 并编译为委托缓存，后续调用直接执行编译结果。表达式树构建逻辑与生成器共享同一套匹配规则（`PropertyMatcher`、`TypeConvertHelper`），保证两个引擎产出相同结果。
+`Mapper.Map` 调用时，先查生成器注册的委托缓存；未命中则走表达式树引擎：首次调用时构建 `Expression<Func<TSource, TTarget>>` 并编译为委托缓存，后续调用直接执行编译结果。表达式树构建逻辑与生成器共享同一套匹配规则（`PropertyMatcher`、`TypeConvertHelper`）。两个引擎不是逐格等价，构造器实参的差异面见 §4。
 
 ---
 
@@ -105,11 +105,20 @@ flowchart TD
 
 ## 4. 一致性保证
 
-双引擎必须产出相同结果，否则同一映射在两种调用方式下行为不一致。一致性由以下机制保证：
+双引擎以产出相同结果为目标，同一映射不应因调用方式不同而行为不一致。一致性由以下机制保证：
 
 - **同一套匹配规则**：属性匹配（`PropertyMatcher`）、类型转换（`TypeConvertHelper`）、忽略规则（`PropertyIgnoreChecker`）被两个引擎共享，不是各写一套
 - **同一份声明快照**：两通道（特性与 Fluent）在编译期物化为同型快照，生成端与运行时端消费同一份声明明细，不存在"两通道各自一套语义"
 - **诊断码双端一致**：同一配置问题（如 `[Convert]` 反向不消费 NCMAP033、init-only 更新跳过 NCMAP032）在生成端报诊断、在运行时走对应行为，语义对齐
+
+**已声明的差异面（构造器实参）**
+
+- 源生成器：当前方向有效转换器优先，实参直接是转换器调用（`[MapDefault]` / `[MapWhen]` 在外）；合法隐式引用转换直接赋值，不报 `NCMAP049`、不走 `ConvertValue`。
+- 运行时特性锚回退：只在目标属性只有构造器可写（`CanWrite == false`）时于构造阶段调用 `[Convert]`（正向）/ `[ConvertBack]`（反向）；可写属性（record、`init`、普通 setter）仍由构造后赋值路径调用转换器一次，最终结果与生成路径一致。
+- 无 `[MapFrom]` 特性锚的 DTO（含纯 Fluent 声明）在运行时回退中不消费属性上的 `[Convert]` / `[ConvertBack]`；源生成器按快照消费声明（特性通道的属性级转换器或 Fluent 的 `.Convert` / `.ConvertBack`）。属性级标注的通道边界见[映射配置归属](https://github.com/hchxxzx/NCMapper/blob/main/docs/zh-CN/explanation/semantics/mapping-config-ownership.md)。
+- getter-only 目标属性不进入源生成器的属性映射（源存在同名属性时按 `NCMAP006` 提示），只在运行时特性锚回退的只读目标构参中消费转换器。
+
+逐条判定顺序与代码锚点见[构造器与类型 §6.4](https://github.com/hchxxzx/NCMapper/blob/main/docs/zh-CN/explanation/mechanics/constructors-and-types.md)。
 
 映射验证（`Mapper.Validate()`）会扫描全部已声明类型对（两通道皆在内），两个引擎共享同一份配置校验结果。
 
@@ -177,7 +186,7 @@ flowchart TD
 | 源生成器引擎 | 编译期为已声明类型对生成静态代码，零首次延迟，编译期诊断 |
 | 表达式树引擎 | 运行时首次编译并缓存，覆盖全部类型对 |
 | 选择规则 | 生成器委托优先，未命中回退表达式树，自动且透明 |
-| 一致性 | 双引擎共享匹配/转换/忽略规则与同一份快照，结果对齐 |
+| 一致性 | 双引擎共享匹配/转换/忽略规则与同一份快照；构造器实参与特性锚的差异面见 §4 |
 | 扩展方法 | 与 `Mapper.Map` 同代码，仅入口不同 |
 | 多态子类型映射 | `MapSubclass` 双侧对称（Fluent 终端 + `[MapSubclass]` 特性）；isinst 分派链由源生成器引擎编译期发射，表达式树引擎兜底时不做子类分派 |
 

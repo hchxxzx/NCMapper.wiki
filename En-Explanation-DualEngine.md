@@ -52,7 +52,7 @@ The source generator (`NCMapperSourceGenerator`, a Roslyn `IIncrementalGenerator
 - If the same type pair is declared via both channels, the compiler reports **NCMAP_F11** (mutually exclusive dual declaration) and halts generation. Different type pairs may freely mix declaration channels.
 
 For each declared type pair, the generator emits:
-- A static mapping method: direct property assignment for identically named members, `[MapProperty]`-driven name remapping, and `[Convert]`-invoked converters.
+- A static mapping method: direct property assignment for identically named members, `[MapProperty]`-driven name remapping, and `[Convert]`-invoked converters; constructor arguments are resolved as “valid converter for the current direction first → valid implicit reference conversions assigned directly → type-adaptation chain” (see [Constructors and Types](https://github.com/hchxxzx/NCMapper/blob/main/docs/en-US/explanation/mechanics/constructors-and-types.md)).
 - An extension method family: e.g., `src.MapToXxxDto()` and `srcs.MapToXxxDtoList()`.
 - Reverse extensions: e.g., `dto.MapToXxxEntity()` and `dtos.MapToXxxEntityList()` (DTO → Entity direction, symmetric to forward mapping).
 
@@ -64,7 +64,7 @@ Generated code is fully visible at compile time—enabling direct JIT inlining, 
 
 ### 2.2 Expression Tree Engine: Runtime Fallback
 
-When `Mapper.Map` is invoked, it first checks the delegate cache populated by the source generator. On cache miss, it falls back to the expression tree engine: on the first call, it constructs an `Expression<Func<TSource, TTarget>>`, compiles it into a delegate, and caches it; subsequent calls execute the cached delegate directly. The expression tree construction logic shares the *exact same matching rules* (`PropertyMatcher`, `TypeConvertHelper`, etc.) as the source generator—guaranteeing identical output behavior.
+When `Mapper.Map` is invoked, it first checks the delegate cache populated by the source generator. On cache miss, it falls back to the expression tree engine: on the first call, it constructs an `Expression<Func<TSource, TTarget>>`, compiles it into a delegate, and caches it; subsequent calls execute the cached delegate directly. The expression tree construction logic shares the *same set of matching rules* (`PropertyMatcher`, `TypeConvertHelper`, etc.) as the source generator. The two engines are not cell-for-cell equivalent; for the declared differences on constructor arguments, see §4.
 
 ---
 
@@ -105,11 +105,20 @@ flowchart TD
 
 ## 4. Consistency Guarantees
 
-Dual engines must produce *identical results*. Otherwise, the same mapping would behave differently depending on invocation style. Consistency is enforced via:
+The two engines aim to produce *identical results*: the same mapping should not behave differently depending on invocation style. Consistency is enforced via:
 
 - **Shared Matching Logic**: Property matching (`PropertyMatcher`), type conversion (`TypeConvertHelper`), and ignore rules (`PropertyIgnoreChecker`) are reused by *both* engines—not reimplemented separately.
 - **Unified Declaration Snapshot**: Both channels (attributes and Fluent) are materialized at compile time into structurally identical snapshots. Both the generator and runtime engine consume the *same declaration metadata*—eliminating any notion of “channel-specific semantics.”
 - **Consistent Diagnostics**: Identical configuration issues (e.g., `[Convert]` not consumed in reverse mapping → NCMAP033; init-only property updates skipped → NCMAP032) trigger diagnostics at generation time *and* manifest corresponding runtime behavior—ensuring semantic alignment.
+
+**Declared boundaries (constructor arguments)**
+
+- Source generator: a valid converter for the current direction takes priority and the argument is the converter call itself (`[MapDefault]` / `[MapWhen]` wrap it on the outside); valid implicit reference conversions are assigned directly, with no `NCMAP049` and no `ConvertValue`.
+- Attribute-anchored runtime fallback: `[Convert]` (forward) / `[ConvertBack]` (reverse) is called during construction only when the target property is writable solely through the constructor (`CanWrite == false`). Writable properties (records, `init`, ordinary setters) still have the converter called once by the post-construction assignment path, so the final result matches the generated path.
+- A DTO without the `[MapFrom]` attribute anchor (including Fluent-only declarations) does not consume property-level `[Convert]` / `[ConvertBack]` in the runtime fallback; the source generator consumes declarations through the snapshot (property-level converters of the attribute channel, or Fluent `.Convert` / `.ConvertBack`). For the channel boundary of property-level annotations, see [Mapping Configuration Ownership](https://github.com/hchxxzx/NCMapper/blob/main/docs/en-US/explanation/semantics/mapping-config-ownership.md).
+- Getter-only target properties do not enter the source generator's property mapping (reported as `NCMAP006` when the source has a same-named property); they consume converters at construction only in the attribute-anchored runtime fallback.
+
+For the step-by-step decision order and code anchors, see [Constructors and Types §6.4](https://github.com/hchxxzx/NCMapper/blob/main/docs/en-US/explanation/mechanics/constructors-and-types.md).
 
 Mapping validation (`Mapper.Validate()`) scans *all declared type pairs* (from both channels). Both engines rely on the *same configuration validation result*.
 
@@ -172,7 +181,7 @@ No. Each call follows *exactly one path*: hit the source generator delegate → 
 | Source Generator Engine | Generates static code at compile time for declared type pairs. Zero first-call latency. Enables compile-time diagnostics. |
 | Expression Tree Engine | Compiles and caches delegates at runtime. Covers *all* type pairs (fallback). |
 | Selection Rule | Source generator delegate is checked first; cache miss triggers expression tree fallback—fully automatic and transparent. |
-| Consistency | Both engines share matching/conversion/ignore logic and consume the same snapshot—guaranteeing identical results. |
+| Consistency | Both engines share matching/conversion/ignore logic and consume the same snapshot; for declared differences on constructor arguments and attribute anchors, see §4. |
 | Extension Methods | Share identical generated code with `Mapper.Map`; differ only in entry point. |
 | Polymorphic Subtype Mapping | Symmetric support via `MapSubclass` (Fluent terminal + `[MapSubclass]` attribute). `isinst` dispatch chains are emitted at compile time by the source generator; the expression tree engine provides no subtype dispatch when falling back. |
 

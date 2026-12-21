@@ -57,7 +57,7 @@ public static void Configure(FluentMappingConfig cfg)
            .From(s => s.Amount)                                       // explicit source (names differ)
            .Format("N2")                                              // transform
            .ConvertBack<decimal>((dto, text) => ParseAmount(text))     // reverse: whole DTO + field value -> entity
-                                                                      //   (write-back target resolved from the lambda body; names differ, so declared explicitly)
+                                                                       //   (write-back target resolved from the lambda body; names differ, so declared explicitly)
        .Member(d => d.Phone).Mask<MaskPhone>()                        // From omitted: same-name source property by target field name
        .Member(d => d.Secret).Ignore();                               // ignore-only terminal state
 }
